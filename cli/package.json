@@ -1,0 +1,33 @@
+{
+  "name": "aegis-mcp-guard",
+  "version": "0.1.0",
+  "description": "Aegis-MCP transparent proxy: risk rules, human approval, budget circuit breaker for MCP servers",
+  "license": "MIT",
+  "type": "commonjs",
+  "bin": {
+    "aegis": "cli.js",
+    "aegis-mcp-guard": "cli.js"
+  },
+  "main": "cli.js",
+  "files": [
+    "cli.js",
+    "lib",
+    "rules.json",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "security",
+    "proxy",
+    "guardrails",
+    "ai-agents"
+  ],
+  "scripts": {
+    "start": "node cli.js",
+    "test": "node test/run-tests.js"
+  }
+}

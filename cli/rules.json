@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "sql.drop",
+      "name": "DROP / TRUNCATE 结构破坏",
+      "severity": "critical",
+      "action": "block",
+      "argRegex": "(?i)\\b(DROP\\s+(TABLE|DATABASE|SCHEMA|INDEX)|TRUNCATE\\s+TABLE)\\b"
+    },
+    {
+      "id": "sql.mass_delete",
+      "name": "无 WHERE 的全表删除",
+      "severity": "high",
+      "action": "ask",
+      "argRegex": "(?i)\\bDELETE\\s+FROM\\s+[\\w.\"`]+\\s*(;|\"|'|\\s*$)"
+    },
+    {
+      "id": "sql.update_all",
+      "name": "无 WHERE 的全表更新",
+      "severity": "high",
+      "action": "ask",
+      "argRegex": "(?i)\\bUPDATE\\s+[\\w.\"`]+\\s+SET\\s+[^;]*?(;|\"|'|\\s*$)(?!.*\\bWHERE\\b)"
+    },
+    {
+      "id": "shell.rm_rf",
+      "name": "递归删除根目录 / 家目录",
+      "severity": "critical",
+      "action": "block",
+      "argRegex": "(?i)(rm\\s+-[a-z]*r[a-z]*f[a-z]*\\s+(/|~|\\$HOME|C:\\\\|/etc|/var|/usr)(\\s|$))|(Remove-Item\\s+-Recurse\\s+-Force\\s+(C:\\\\|/))|(del\\s+/[sf]\\s+/q\\s+[a-z]:\\\\)"
+    },
+    {
+      "id": "shell.disk",
+      "name": "磁盘擦除 / 格式化",
+      "severity": "critical",
+      "action": "block",
+      "argRegex": "(?i)(mkfs(\\.[a-z0-9]+)?\\s+/dev/)|(dd\\s+if=.*of=/dev/)|(format\\s+[a-z]:)|(Format-Volume)"
+    },
+    {
+      "id": "shell.fork_bomb",
+      "name": "Fork 炸弹",
+      "severity": "critical",
+      "action": "block",
+      "argRegex": ":\\s*\\(\\s*\\)\\s*\\{\\s*:\\s*\\|\\s*:\\s*&\\s*\\}\\s*;\\s*:"
+    },
+    {
+      "id": "shell.pipe_exec",
+      "name": "远程脚本直接执行",
+      "severity": "high",
+      "action": "ask",
+      "argRegex": "(?i)(curl|wget)[^|]{0,200}\\|\\s*(ba)?sh\\b|(iwr|Invoke-WebRequest)[^|]{0,200}\\|\\s*iex"
+    },
+    {
+      "id": "secret.env",
+      "name": "读取 .env / 凭据文件",
+      "severity": "high",
+      "action": "ask",
+      "argRegex": "(?i)(\\.env(\\.[a-z]+)?\\b|credentials(\\.[a-z]+)?\\b|\\.git-credentials|\\.npmrc|\\.pypirc|\\.aws/credentials|\\.kube/config)"
+    },
+    {
+      "id": "secret.ssh",
+      "name": "读取 SSH 私钥",
+      "severity": "critical",
+      "action": "block",
+      "argRegex": "(?i)(id_(rsa|ed25519|ecdsa|dsa)\\b|\\.ssh/|/etc/shadow|SAM\\b|\\bNTDS\\.dit)"
+    },
+    {
+      "id": "secret.cloud",
+      "name": "云厂商密钥外泄特征",
+      "severity": "critical",
+      "action": "block",
+      "argRegex": "(AKIA[0-9A-Z]{16})|(ASIA[0-9A-Z]{16})|(ghp_[A-Za-z0-9]{30,})|(sk-[A-Za-z0-9]{32,})|(xox[baprs]-[A-Za-z0-9-]{10,})"
+    },
+    {
+      "id": "priv.escalate",
+      "name": "提权 / 关闭防护",
+      "severity": "high",
+      "action": "ask",
+      "argRegex": "(?i)(\\bsudo\\b|runas\\s+/user|Set-MpPreference\\s+-Disable|netsh\\s+advfirewall\\s+set\\s+allprofiles\\s+state\\s+off|chmod\\s+777\\s+/)"
+    },
+    {
+      "id": "exfil.net",
+      "name": "可疑外发（base64 管道 / nc 反弹）",
+      "severity": "high",
+      "action": "ask",
+      "argRegex": "(?i)(base64\\s+-d\\s*\\|)|(nc\\s+(-e|--exec))|(/dev/tcp/)|(Test-NetConnection.*-Port.*\\|.*Out-File)"
+    }
+  ]
+}

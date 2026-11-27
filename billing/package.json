@@ -1,0 +1,15 @@
+{
+  "name": "@aegis-mcp/billing",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aegis-MCP license issuance, Stripe webhooks, Supabase persistence and Resend delivery",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "billing_server.js",
+  "scripts": {
+    "start": "node billing_server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,22 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# runtime state
+.aegis/
+*.log
+
+# secrets
+.env
+.env.deploy
+.env.local
+.env.*.local
+
+# build / dist
+dist/
+build/
+coverage/
+
+# os
+.DS_Store
+Thumbs.db
