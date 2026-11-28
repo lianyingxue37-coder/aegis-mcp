@@ -25,7 +25,7 @@ Agent  <--stdio/HTTP-->  Aegis proxy  <--stdio-->  MCP server (fs / postgres / s
 | Mobile approval (Telegram / Feishu) | – | yes | yes |
 | Dynamic budget circuit breaker | – | yes | yes |
 | Nodes | 1 | 3 | 3 |
-| Pre-op snapshot & rollback | – | – | – |
+| Local file snapshot and restore | – | – | yes |
 
 Pro monthly is ¥15/month in mainland China and $9/month elsewhere. Pro lifetime is
 ¥69 or $39 as a one-time purchase. The billing server determines the country and
@@ -54,6 +54,16 @@ npm run dev:billing       # http://localhost:8787
 
 Then point Claude Desktop's `mcp.json` at `node <path>/cli/cli.js -- <server>`.
 
+For a Streamable HTTP MCP server, use `node cli/cli.js --http --url <mcp-endpoint>`.
+The loopback proxy supports GET event streams, guarded POST calls, and session DELETE.
+
+Pro lifetime and Team can opt in to file snapshots with `--snapshot-root <directory>`.
+The gateway copies existing regular files before recognized write, edit or delete
+calls in that directory. To restore a snapshot use
+`node cli/cli.js rollback <snapshotId> --snapshot-root <directory>`.
+This supports local single-file recovery. It cannot reconstruct changes made by shell
+commands, mutations on a remote server, or a Git worktree as a whole.
+
 ## Repo layout
 
 ```
@@ -67,7 +77,7 @@ auto_deploy.js  create GitHub repos, push, enable Pages, npm publish
 ## Environment
 
 See `.env.example`. Nothing is required for local tests: missing Supabase falls back
-to an in-memory store, missing Resend prints mail to stdout, missing Telegram keeps
+to an in-memory store, Resend is optional for email delivery, missing Telegram keeps
 high-risk calls blocked instead of prompted.
 
 ## License

@@ -34,6 +34,7 @@ function run(args, messages, { timeoutMs = 20000 } = {}) {
         buffer = buffer.slice(index + 1);
         if (!line) continue;
         try { responses.push(JSON.parse(line)); } catch { /* ignore non-JSON noise */ }
+        if (responses.length === messages.length && !child.stdin.writableEnded) child.stdin.end();
       }
     });
     child.stderr.on('data', (chunk) => (stderr += chunk));
@@ -46,7 +47,7 @@ function run(args, messages, { timeoutMs = 20000 } = {}) {
     for (const message of messages) {
       child.stdin.write(`${JSON.stringify(message)}\n`);
     }
-    child.on('exit', () => {
+    child.on('close', () => {
       clearTimeout(timer);
       resolve({ responses, stderr });
     });

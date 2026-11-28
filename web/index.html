@@ -143,10 +143,13 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
   <!-- install -->
   <section id="install" class="border-t border-line py-16">
     <h2 class="text-2xl font-semibold">60 秒接入</h2>
-    <p class="mt-2 text-sm text-slate-400">把 mcp.json 里原来的 server 命令，前面加一段 <span class="mono text-accent">aegis --</span> 就行。</p>
+    <p class="mt-2 text-sm text-slate-400"><a class="text-accent underline" href="https://github.com/lianyingxue37-coder/aegis-mcp">下载 Aegis-MCP 源码</a>，然后填写本地 CLI 路径和要保护的命令。</p>
 
     <div class="mt-8 grid gap-6 lg:grid-cols-2">
       <div class="rounded-2xl border border-line bg-panel p-5">
+        <label for="gen-cli" class="text-xs text-slate-500">本地 cli.js 的绝对路径</label>
+        <input id="gen-cli" placeholder="C:\Aegis-MCP\cli\cli.js"
+               class="mono mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2.5 text-sm outline-none focus:border-accent/60" />
         <label class="text-xs text-slate-500">你要保护的 MCP Server 命令</label>
         <input id="gen-cmd" value="npx -y @modelcontextprotocol/server-filesystem C:\work"
                class="mono mt-2 w-full rounded-lg border border-line bg-ink px-3 py-2.5 text-sm outline-none focus:border-accent/60" />
@@ -167,6 +170,7 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
     <h2 class="text-2xl font-semibold">定价</h2>
     <p class="mt-2 text-sm text-slate-400">免费版已经能挡住最危险的动作；付费解锁人工审批与预算熔断。</p>
     <p id="checkout-status" class="mt-2 text-xs text-yellow-300">网页价格按地区估算；结账服务尚未连接。</p>
+    <button id="resume-manual-order" type="button" hidden class="mt-3 text-sm text-accent underline">查看扫码订单</button>
     <div class="mt-8 grid gap-5 md:grid-cols-3">
       <div class="rounded-2xl border border-line bg-panel p-6">
         <div class="text-sm text-slate-400">Community</div>
@@ -192,6 +196,7 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
           <li>✓ 自定义规则与白名单</li>
         </ul>
         <button data-plan="PRO_MONTHLY" class="buy mt-6 w-full rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-ink hover:brightness-110">升级 Pro</button>
+        <button data-qr-plan="PRO_MONTHLY" type="button" hidden class="mt-3 w-full rounded-lg border border-accent px-4 py-2.5 text-sm text-accent">人民币扫码</button>
       </div>
       <div class="rounded-2xl border border-line bg-panel p-6">
         <div class="text-sm text-slate-400">Pro · 终身版</div>
@@ -201,23 +206,54 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
           <li>✓ 一次付费，永久使用</li>
           <li>✓ 3 个节点</li>
           <li>✓ 自定义规则与白名单</li>
+          <li>✓ 本地文件快照与恢复</li>
           <li>✓ 无续费</li>
         </ul>
         <button data-plan="PRO_LIFETIME" class="buy mt-6 w-full rounded-lg border border-line px-4 py-2.5 text-sm hover:border-accent/50">购买终身版</button>
+        <button data-qr-plan="PRO_LIFETIME" type="button" hidden class="mt-3 w-full rounded-lg border border-accent px-4 py-2.5 text-sm text-accent">人民币扫码</button>
       </div>
     </div>
   </section>
 </main>
 
+<dialog id="manual-qr-dialog" aria-labelledby="manual-qr-title" class="w-[calc(100%-2rem)] max-w-md rounded-2xl border border-line bg-panel p-6 text-slate-200 backdrop:bg-ink/80">
+  <div class="flex items-center justify-between gap-3">
+    <h2 id="manual-qr-title" class="text-lg font-semibold">人民币扫码</h2>
+    <button id="manual-close" type="button" class="rounded-lg border border-line px-3 py-1 text-sm">关闭</button>
+  </div>
+  <p id="manual-amount" class="mt-3 text-accent"></p>
+  <p id="manual-instructions" class="mt-2 text-sm text-slate-400"></p>
+  <img id="manual-image" hidden alt="商家收款二维码" width="190" height="190" referrerpolicy="no-referrer" class="mx-auto mt-4 rounded-lg bg-white p-2" />
+  <form id="manual-form" class="mt-4 space-y-3">
+    <label class="block text-sm">
+      接收邮箱
+      <input name="email" type="email" maxlength="254" required class="mt-1 w-full rounded-lg border border-line bg-ink px-3 py-2" />
+    </label>
+    <label class="block text-sm">
+      付款单号后四位或付款备注
+      <input name="payerNote" maxlength="80" required class="mt-1 w-full rounded-lg border border-line bg-ink px-3 py-2" />
+    </label>
+    <button class="w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-ink">提交付款核验</button>
+  </form>
+  <p id="manual-status" role="status" class="mt-3 text-sm text-slate-300"></p>
+  <pre id="manual-license" hidden class="mt-3 whitespace-pre-wrap break-all rounded-lg bg-ink p-3 text-sm text-accent"></pre>
+  <button id="manual-new-order" type="button" hidden class="mt-3 text-sm text-accent underline">开始新订单</button>
+</dialog>
+
 <footer class="border-t border-line py-10 text-center text-xs text-slate-600">
   Aegis-MCP · zero-trust gateway for the agent era · MIT core
 </footer>
 
+<script src="./manual-qr.js"></script>
 <script>
 // Where the billing API lives. On the Render host this stays same-origin;
 // on GitHub Pages point it at the Render domain.
 const API_BASE_URL = String(window.AEGIS_API_BASE_URL || document.querySelector('meta[name="aegis-api-base"]')?.content || '').replace(/\/$/, '');
 const api = (p) => API_BASE_URL + p;
+const manualWidget = createManualQrWidget(api, (key) => {
+  document.getElementById('gen-key').value = key;
+  renderConfig();
+});
 const params = new URLSearchParams(location.search);
 const sessionId = params.get('session_id');
 const isDemoReturn = params.get('demo') === '1';
@@ -225,6 +261,20 @@ const isDemoReturn = params.get('demo') === '1';
 // Language affects copy only. Region is detected separately and is never sent
 // as an authority for billing; the server derives country and currency itself.
 const TRANSLATIONS = {
+  '✓ 本地文件快照与恢复': '✓ Local file snapshots and restore',
+  '下载 Aegis-MCP 源码': 'Download Aegis-MCP source',
+  '，然后填写本地 CLI 路径和要保护的命令。': ', then enter the local CLI path and the command to protect.',
+  '本地 cli.js 的绝对路径': 'Absolute path to your local cli.js',
+  '人民币扫码': 'Pay by CNY QR', '查看扫码订单': 'View QR order', '关闭': 'Close',
+  '接收邮箱': 'Email for your license', '付款单号后四位或付款备注': 'Last four digits of payment reference or payment note',
+  '提交付款核验': 'Submit payment for review', '开始新订单': 'Start a new order',
+  '请扫码付款，然后提交核验。月付授权有效 30 天，到期后需重新下单。': 'Scan to pay, then submit for review. Monthly access lasts 30 days and renews by placing a new order.',
+  '本地演示，请输入模拟付款信息。无需转账。': 'Local demo. Enter simulated payment details; no transfer is needed.',
+  '等待商家核验到账。请保留此页面，可关闭弹窗稍后查看。': 'Awaiting merchant confirmation. You can close this dialog and check from this tab later.',
+  '已确认到账。授权码已填入接入配置。': 'Payment confirmed. Your license was added to the setup form.',
+  '暂时无法查询订单，正在重试。': 'Could not check the order. Retrying.',
+  '订单已无法查询。请保存订单编号并联系商家。': 'Order unavailable. Save the order ID and contact the merchant.',
+  '提交失败，请检查填写内容并重试。': 'Submission failed. Check your details and try again.',
   '攻击沙盒': 'Attack Sandbox', '规则引擎': 'Rule Engine', '接入': 'Setup', '定价': 'Pricing',
   '开始保护': 'Get Protected', '检测地区…': 'Detecting region…', '根据网络位置展示地区价格': 'Regional prices based on network location',
   '攻击沙盒 · 亲手试一次': 'Attack sandbox · Try it yourself', '点下面任意攻击，看 Aegis 如何在请求到达数据库之前把它掐掉。': 'Choose an attack to see how Aegis blocks it before it reaches your database.',
@@ -304,6 +354,8 @@ function applyLanguage() {
     if (node.nodeValue !== next) node.nodeValue = next;
   }
   document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN';
+  const manualImage = document.getElementById('manual-image');
+  if (manualImage) manualImage.alt = language === 'en' ? 'Merchant payment QR code' : '商家收款二维码';
   document.title = language === 'en' ? 'Aegis-MCP — Zero-Trust Gateway for AI Agents' : 'Aegis-MCP — AI Agent 的零信任网关';
   document.querySelector('meta[name="description"]').content = language === 'en'
     ? 'Block risky MCP calls, request human approval from mobile, and cut off calls over budget.'
@@ -351,9 +403,15 @@ async function detectRegion() {
       throw new Error('Invalid billing price catalog');
     }
     setRegion(region.country, 'server', region.prices);
+    manualWidget.configure(region.manualQr, region.prices);
     if (region.checkoutAvailable) {
       billingReady = true;
       document.querySelectorAll('.buy').forEach((button) => { button.disabled = false; button.classList.remove('cursor-not-allowed', 'opacity-50'); });
+      checkoutStatus.textContent = '价格和币种由结账服务按访问地区确认。';
+      checkoutStatus.classList.remove('text-yellow-300');
+      checkoutStatus.classList.add('text-slate-500');
+    } else if (region.manualQr) {
+      document.querySelectorAll('.buy').forEach((button) => { button.hidden = true; });
       checkoutStatus.textContent = '价格和币种由结账服务按访问地区确认。';
       checkoutStatus.classList.remove('text-yellow-300');
       checkoutStatus.classList.add('text-slate-500');
@@ -544,22 +602,25 @@ document.getElementById('btn-deny').addEventListener('click', () => {
 const genOut = document.getElementById('gen-out');
 function renderConfig() {
   const cmd = document.getElementById('gen-cmd').value.trim() || 'npx -y @modelcontextprotocol/server-filesystem C:\\work';
+  const cli = document.getElementById('gen-cli').value.trim() || 'C:\\Aegis-MCP\\cli\\cli.js';
   const key = document.getElementById('gen-key').value.trim();
-  const parts = cmd.split(/\s+/);
-  const command = parts.shift();
-  const args = ['-y', '@aegis-mcp/cli', '--', command, ...parts];
+  const parts = [...cmd.matchAll(/"([^"]*)"|'([^']*)'|([^\s"']+)/g)].map((match) => match[1] ?? match[2] ?? match[3]);
+  const apiBase = API_BASE_URL || (displayRegionSource === 'server' ? location.origin : '');
+  const env = key ? { AEGIS_KEY: key } : {};
+  if (key && apiBase) env.AEGIS_API_BASE = apiBase;
   const config = {
     mcpServers: {
       'aegis-protected': {
-        command: 'npx',
-        args,
-        env: key ? { AEGIS_KEY: key } : {},
+        command: 'node',
+        args: [cli, '--', ...parts],
+        env,
       },
     },
   };
   genOut.textContent = JSON.stringify(config, null, 2);
 }
 document.getElementById('gen-btn').addEventListener('click', renderConfig);
+document.getElementById('gen-cli').addEventListener('input', renderConfig);
 document.getElementById('gen-cmd').addEventListener('input', renderConfig);
 document.getElementById('gen-key').addEventListener('input', renderConfig);
 renderConfig();

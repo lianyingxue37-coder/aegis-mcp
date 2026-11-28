@@ -11,7 +11,7 @@
   "scripts": {
     "dev:cli": "node cli/cli.js",
     "dev:billing": "node billing/billing_server.js",
-    "test": "node cli/test/run-tests.js",
+    "test": "node cli/test/run-tests.js && node --test billing/test/manual_qr.test.js cli/test/proxy_features.test.js",
     "deploy": "node auto_deploy.js"
   },
   "engines": {

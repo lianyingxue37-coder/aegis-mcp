@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Aegis-MCP 收款核验</title>
+  <script src="/admin/manual-qr.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Aegis-MCP 收款核验</h1>
+    <p>先打开商家账单，核对到账金额和完整交易号，再确认发码。</p>
+    <form id="auth">
+      <label for="token">管理员令牌</label>
+      <input id="token" type="password" autocomplete="off" required />
+      <button>查看待核验订单</button>
+    </form>
+    <p id="message" role="status"></p>
+    <ul id="orders"></ul>
+  </main>
+</body>
+</html>

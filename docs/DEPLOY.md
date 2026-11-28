@@ -7,7 +7,7 @@ npm test                       # 4 组测试：规则 / 透传 / 白名单 / 审
 npm run dev:billing            # http://localhost:8787  打开官网与沙盒
 ```
 
-billing 本地开发时可通过 `ALLOW_DEMO_CHECKOUT=true` 演示购买；生产环境须设 `NODE_ENV=production`，不启用 demo。Supabase 缺少 key 时用内存，Resend 缺少 key 时打印到控制台。
+billing 本地开发时可通过 `ALLOW_DEMO_CHECKOUT=true` 演示购买。生产环境设置 `NODE_ENV=production`。Supabase 缺少 key 时用内存，Resend 缺少 key 时仅在网页显示授权码。
 
 ## 1. 环境变量
 
@@ -23,7 +23,7 @@ billing 本地开发时可通过 `ALLOW_DEMO_CHECKOUT=true` 演示购买；生�
 | `TRUSTED_CLIENT_IP_HEADER` | 可信反向代理覆盖写入的客户端 IP 头 | 使用直连来源 IP 查询国家 |
 | `DEFAULT_BILLING_COUNTRY` | 两位国家码，例如 `US` | `US` |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project settings → API | license 存内存，重启丢失 |
-| `RESEND_API_KEY` | resend.com → API Keys | 邮件打印到 stdout |
+| `RESEND_API_KEY` | resend.com → API Keys | 仅在网页显示授权码 |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | @BotFather 建 bot；chat id 用 getUpdates 拿 | 高危调用直接阻断，不询问 |
 | `PUBLIC_BASE_URL` | 你的域名 | success_url 指向 localhost |
 
@@ -34,6 +34,8 @@ billing 本地开发时可通过 `ALLOW_DEMO_CHECKOUT=true` 演示购买；生�
 ## 2. 部署 billing（Render / Railway / Fly）
 
 **Render**：
+仓库的 `render.yaml` 可用于创建 Blueprint。也可以手动配置现有 Web Service：
+
 1. New → Web Service → 连 GitHub 仓库
 2. Build: `npm install`；Start: `node billing/billing_server.js`
 3. 配置需要的环境变量；Health check path: `/api/health`
@@ -59,6 +61,19 @@ curl https://你的域名/api/health
 
 - 也可以把 `web/` 一并交给 Render 托管（billing 已经带静态文件服务），这时保留空的 API base 即可。
 
+### 人民币扫码与人工核验
+
+准备可用于网站销售软件的商家收款渠道。为 ¥15 和 ¥69 两个套餐分别配置可访问的 HTTPS 二维码图，运行最新的 Supabase schema，再设置：
+
+- `MANUAL_QR_ENABLED=true`
+- `MANUAL_QR_MONTHLY_URL` 和 `MANUAL_QR_LIFETIME_URL`
+- `MANUAL_QR_ADMIN_TOKEN`，使用至少 32 个随机字符，仅存于后端
+- `SUPABASE_URL` 和 `SUPABASE_SERVICE_ROLE_KEY`
+
+网页只向结算地区为 CN 的访问者展示扫码选项。买家提交后，在 billing 域名下的 `/admin/manual-qr` 输入管理员令牌，核对商家账单中的完整交易号和实收金额，再确认发码。月付扫码授权有效 30 天，需要再次下单续期。Stripe 订阅继续自动续费。Telegram 和 Resend 分别用于可选的新订单通知与授权邮件。
+
+本地演示可设置 `MANUAL_QR_DEMO=true`、`DEFAULT_BILLING_COUNTRY=CN` 和演示管理员令牌。它使用内存，不显示可付款二维码。使用 `npm test` 可运行模拟扫码核验、Stripe 签名回归、HTTP 流式代理和文件回滚测试。
+
 ## 4. 发布 npm
 
 ```bash
@@ -70,14 +85,14 @@ npm publish --workspace cli --access public
 NPM_TOKEN=npm_xxx node auto_deploy.js
 ```
 
-发布后接入方式变成：
+现有 GitHub 版本可直接使用本地源码。将示例路径换为自己机器上 `cli.js` 的绝对路径：
 
 ```json
 {
   "mcpServers": {
     "aegis-fs": {
-      "command": "npx",
-      "args": ["-y", "@aegis-mcp/cli", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "C:\\work"],
+      "command": "node",
+      "args": ["C:\\Aegis-MCP\\cli\\cli.js", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "C:\\work"],
       "env": { "AEGIS_KEY": "AEGIS-PRO-..." }
     }
   }

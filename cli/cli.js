@@ -13,9 +13,8 @@
  */
 
 const { spawn } = require('child_process');
-const http = require('http');
-const https = require('https');
 const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 
 const { RuleEngine, digest } = require('./lib/rules');
@@ -23,6 +22,8 @@ const { Budget } = require('./lib/budget');
 const { Approver } = require('./lib/approval');
 const { Audit } = require('./lib/audit');
 const { resolveLicense } = require('./lib/license');
+const { createHttpProxy } = require('./lib/http_proxy');
+const { SnapshotStore } = require('./lib/snapshots');
 
 const VERSION = require('./package.json').version;
 
@@ -41,6 +42,8 @@ function parseArgv(argv) {
     dailyBudget: null,
     costPerCall: null,
     approvalTimeoutMs: null,
+    snapshotRoot: process.env.AEGIS_SNAPSHOT_ROOT || '',
+    rollbackId: '',
     http: false,
     url: '',
     port: 8790,
@@ -77,10 +80,15 @@ function parseArgv(argv) {
       case '--daily-budget': opts.dailyBudget = Number(take(arg)); break;
       case '--cost-per-call': opts.costPerCall = Number(take(arg)); break;
       case '--approval-timeout': opts.approvalTimeoutMs = Number(take(arg)); break;
+      case '--snapshot-root': opts.snapshotRoot = take(arg); break;
       case '--http': opts.http = true; break;
       case '--url': opts.url = take(arg); break;
       case '--port': opts.port = Number(take(arg)); break;
       case '--demo': opts.demo = true; break;
+      case 'rollback':
+        if (opts.command.length) opts.command.push(arg);
+        else opts.rollbackId = take(arg);
+        break;
       default:
         // Allow `aegis <command...>` without the explicit dash-dash.
         if (arg.startsWith('-')) throw new Error(`unknown option ${arg}`);
@@ -97,6 +105,7 @@ Usage
   aegis -- <server command...>          stdio proxy (Claude Desktop / Cursor)
   aegis --http --url <mcp url>          HTTP proxy on --port (default 8790)
   aegis --demo                          local sandbox, no upstream
+  aegis rollback <snapshotId> --snapshot-root <directory>
 
 Options
   --key <license>          license key (or AEGIS_KEY)
@@ -109,6 +118,7 @@ Options
   --daily-budget <usd>     cost circuit breaker
   --cost-per-call <usd>    cost attributed per call (default 0.002)
   --approval-timeout <ms>  human approval timeout (default 120000)
+  --snapshot-root <path>   opt in to local file snapshots under this directory
   -h, --help               this help
 
 Exit codes: 0 ok · 2 config error · 3 upstream died
@@ -143,6 +153,7 @@ class Guard {
     });
     this.approver = new Approver({ timeoutMs: opts.approvalTimeoutMs || undefined });
     this.audit = new Audit({});
+    this.snapshots = license.snapshot && opts.snapshotRoot && !opts.demo ? new SnapshotStore(opts.snapshotRoot) : null;
   }
 
   /** @returns {Promise<{action:'forward'|'block', response?:object, requestId?:string}>} */
@@ -193,6 +204,16 @@ class Guard {
       }
     }
 
+    let snapshotId;
+    if (decision === 'allow' && this.snapshots) {
+      try {
+        snapshotId = this.snapshots.capture(tool, args);
+        if (snapshotId) log('snapshot', snapshotId);
+      } catch (error) {
+        decision = 'block';
+        detail = 'Could not capture file snapshot: ' + error.message;
+      }
+    }
     this.budget.record({ blocked: decision === 'block' });
     this.audit.write({
       tool,
@@ -203,6 +224,7 @@ class Guard {
       requestId,
       ms: Date.now() - started,
       argsDigest: digest(JSON.stringify(args)),
+      snapshotId: snapshotId || undefined,
       tier: this.license.tier,
     });
 
@@ -232,6 +254,21 @@ function safePreview(args) {
 
 // ---------------------------------------------------------------- stdio mode
 
+function startUpstream(command, args) {
+  const options = { stdio: ['pipe', 'pipe', 'inherit'], env: process.env };
+  if (process.platform === 'win32') {
+    // Native executables take an argument vector, including paths with spaces.
+    // Run npm's bundled JS directly to avoid cmd.exe interpreting arguments.
+    const shim = /^(npm|npx)(?:\.cmd)?$/i.exec(path.basename(command));
+    const npmDir = path.isAbsolute(command) ? path.dirname(command) : path.dirname(process.execPath);
+    if (shim) {
+      const cli = path.join(npmDir, 'node_modules', 'npm', 'bin', shim[1].toLowerCase() + '-cli.js');
+      if (fs.existsSync(cli)) return spawn(process.execPath, [cli, ...args], options);
+    }
+  }
+  return spawn(command, args, options);
+}
+
 async function runStdio(opts) {
   if (!opts.command.length && !opts.demo) {
     process.stderr.write(HELP);
@@ -258,11 +295,7 @@ async function runStdio(opts) {
     return;
   }
 
-  const child = spawn(opts.command[0], opts.command.slice(1), {
-    stdio: ['pipe', 'pipe', 'inherit'],
-    env: process.env,
-    shell: process.platform === 'win32',
-  });
+  const child = startUpstream(opts.command[0], opts.command.slice(1));
 
   child.on('exit', (code, signal) => {
     log(`upstream exited code=${code} signal=${signal}`);
@@ -328,47 +361,7 @@ async function runHttp(opts) {
   const license = await resolveLicense({ key: opts.key, apiBase: opts.apiBase });
   const guard = new Guard(opts, license);
   const upstream = new URL(opts.url);
-  const lib = upstream.protocol === 'https:' ? https : http;
-
-  const server = http.createServer((req, res) => {
-    if (req.method !== 'POST') {
-      res.writeHead(405).end('POST only');
-      return;
-    }
-    let body = '';
-    req.on('data', (c) => (body += c));
-    req.on('end', async () => {
-      let message;
-      try { message = JSON.parse(body); } catch {
-        res.writeHead(400, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(rpcError(null, -32700, 'Parse error')));
-        return;
-      }
-      try {
-        const verdict = await guard.inspect(message);
-        if (verdict.action === 'block') {
-          res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify(verdict.response));
-          return;
-        }
-        const upstreamReq = lib.request(upstream, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) },
-        }, (upstreamRes) => {
-          res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
-          upstreamRes.pipe(res);
-        });
-        upstreamReq.on('error', (error) => {
-          res.writeHead(502, { 'content-type': 'application/json' });
-          res.end(JSON.stringify(rpcError(message.id, -32003, `upstream error: ${error.message}`)));
-        });
-        upstreamReq.end(body);
-      } catch (error) {
-        res.writeHead(500, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(rpcError(message?.id, -32603, error.message)));
-      }
-    });
-  });
+  const server = createHttpProxy({ upstream, guard, rpcError });
 
   server.listen(opts.port, '127.0.0.1', () => {
     log(`http proxy on http://127.0.0.1:${opts.port} -> ${opts.url} (tier=${license.tier})`);
@@ -392,6 +385,17 @@ async function runHttp(opts) {
   }
   if (opts.help) {
     process.stdout.write(HELP);
+    return;
+  }
+  if (opts.rollbackId) {
+    if (!opts.snapshotRoot) throw new Error('rollback requires --snapshot-root or AEGIS_SNAPSHOT_ROOT');
+    try {
+      const restored = new SnapshotStore(opts.snapshotRoot).restore(opts.rollbackId);
+      process.stdout.write('Restored ' + restored + '\n');
+    } catch (error) {
+      log('rollback failed:', error.message);
+      process.exitCode = 1;
+    }
     return;
   }
   if (opts.http) {

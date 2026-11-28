@@ -64,15 +64,22 @@ async function resolveLicense({ key, apiBase }) {
   if (!licenseKey) return { ...TIERS.community, source: 'no-key', key: '' };
 
   const cached = readCache();
-  const fresh = cached && cached.key === licenseKey && Date.now() - cached.checkedAt < CACHE_TTL_MS;
-  if (fresh) return { ...(TIERS[cached.tier] || TIERS.community), source: 'cache', key: licenseKey };
+  const cacheUsable = cached && cached.key === licenseKey
+    && (!cached.expiresAt || Date.parse(cached.expiresAt) > Date.now());
+  const fromCache = (source) => {
+    const tier = TIERS[cached.tier] || TIERS.community;
+    return { ...tier, snapshot: tier.snapshot || cached.autoRollback === true, source, key: licenseKey };
+  };
+  if (cacheUsable && Date.now() - cached.checkedAt < CACHE_TTL_MS) return fromCache('cache');
 
   try {
     const res = await requestJson(`${base}/api/license/verify?key=${encodeURIComponent(licenseKey)}`);
     if (res.status === 200 && res.json?.valid) {
       const tier = TIERS[res.json.tier] ? res.json.tier : 'community';
-      writeCache({ key: licenseKey, tier, checkedAt: Date.now(), expiresAt: res.json.expiresAt || null });
-      return { ...TIERS[tier], source: 'server', key: licenseKey, expiresAt: res.json.expiresAt || null };
+      const expiresAt = res.json.expiresAt || null;
+      const autoRollback = res.json.autoRollback === true;
+      writeCache({ key: licenseKey, tier, checkedAt: Date.now(), expiresAt, autoRollback });
+      return { ...TIERS[tier], snapshot: TIERS[tier].snapshot || autoRollback, source: 'server', key: licenseKey, expiresAt };
     }
     if (res.status === 200 && res.json?.valid === false) {
       writeCache({ key: licenseKey, tier: 'community', checkedAt: Date.now(), invalid: true });
@@ -82,8 +89,8 @@ async function resolveLicense({ key, apiBase }) {
     /* fall through to offline path */
   }
 
-  if (cached && cached.key === licenseKey && Date.now() - cached.checkedAt < OFFLINE_GRACE_MS && !cached.invalid) {
-    return { ...(TIERS[cached.tier] || TIERS.community), source: 'offline-grace', key: licenseKey };
+  if (cacheUsable && Date.now() - cached.checkedAt < OFFLINE_GRACE_MS && !cached.invalid) {
+    return fromCache('offline-grace');
   }
   return { ...TIERS.community, source: 'offline-fallback', key: licenseKey };
 }

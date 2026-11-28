@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: aegis-mcp-billing
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: npm install --omit=dev
+    startCommand: node billing_server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FRONTEND_URL
+        value: https://lianyingxue37-coder.github.io/aegis-mcp
+      - key: MANUAL_QR_ENABLED
+        value: "false"

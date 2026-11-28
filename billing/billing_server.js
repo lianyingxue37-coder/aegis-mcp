@@ -20,9 +20,10 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const net = require('net');
+const { createManualQr, manualOffer } = require('./manual_qr');
 
 const PORT = Number(process.env.PORT || 8787);
-const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
 // Where Stripe sends the buyer back. Defaults to the billing host itself.
 const FRONTEND_URL = (process.env.FRONTEND_URL || PUBLIC_BASE_URL).replace(/\/$/, '');
 const WEB_DIR = path.join(__dirname, '..', 'web');
@@ -224,23 +225,13 @@ async function sendLicenseMail({ to, key, tier }) {
     '',
     `License Key: ${key}`,
     '',
-    '接入方式（Claude Desktop / Cursor 的 mcp.json）：',
-    '{',
-    '  "mcpServers": {',
-    '    "aegis-filesystem": {',
-    '      "command": "npx",',
-    '      "args": ["-y", "@aegis-mcp/cli", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "C:\\\\work"],',
-    '      "env": { "AEGIS_KEY": "' + key + '" }',
-    '    }',
-    '  }',
-    '}',
-    '',
-    '文档：https://github.com/aegis-mcp/aegis-mcp',
+    '从 https://github.com/lianyingxue37-coder/aegis-mcp 下载源码。',
+    '在官网接入工具填写本地 cli.js 路径和 License Key，生成 mcp.json。',
+    '官网：' + FRONTEND_URL + '/#install',
   ].join('\n');
 
   if (!process.env.RESEND_API_KEY) {
-    console.log(`[mail:fallback] to=${to} subject=${subject}\n${text}\n`);
-    return { delivered: false, reason: 'RESEND_API_KEY missing (printed to console)' };
+    return { delivered: false, reason: 'RESEND_API_KEY missing' };
   }
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -413,7 +404,7 @@ function applyCors(req, res) {
   if (!allowedOrigins.has(requestOrigin)) return;
   res.setHeader('access-control-allow-origin', requestOrigin);
   res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
-  res.setHeader('access-control-allow-headers', 'content-type');
+  res.setHeader('access-control-allow-headers', 'content-type, authorization');
   res.setHeader('vary', 'Origin');
 }
 
@@ -456,6 +447,11 @@ function serveStatic(res, urlPath) {
   return true;
 }
 
+const handleManualQr = createManualQr({
+  json, readBody, resolveBillingCountry, plans: PLANS, issueKey,
+  createDemoLicense: createLicense, sendLicenseMail, publicBaseUrl: PUBLIC_BASE_URL,
+});
+
 // ------------------------------------------------------------------ routes
 
 async function handle(req, res, url) {
@@ -463,6 +459,20 @@ async function handle(req, res, url) {
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     return res.end();
+  }
+
+  if (await handleManualQr(req, res, url)) return;
+
+  if (req.method === 'GET' && ['/admin/manual-qr', '/admin/manual-qr.js'].includes(url.pathname)) {
+    const name = url.pathname.endsWith('.js') ? 'manual-qr.js' : 'manual-qr.html';
+    const file = path.join(__dirname, 'admin', name);
+    res.writeHead(200, {
+      'content-type': MIME[path.extname(file)],
+      'cache-control': 'no-store',
+      'content-security-policy': "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'",
+    });
+    fs.createReadStream(file).pipe(res);
+    return;
   }
 
   if (url.pathname === '/api/health') {
@@ -482,7 +492,11 @@ async function handle(req, res, url) {
   if (url.pathname === '/api/region' && req.method === 'GET') {
     const country = await resolveBillingCountry(req);
     res.setHeader('cache-control', 'no-store');
-    return json(res, 200, { ...pricingForCountry(country), checkoutAvailable: checkoutAvailable() });
+    return json(res, 200, {
+      ...pricingForCountry(country),
+      checkoutAvailable: checkoutAvailable(),
+      manualQr: manualOffer(country),
+    });
   }
 
   if (url.pathname === '/api/checkout' && req.method === 'POST') {
@@ -493,6 +507,7 @@ async function handle(req, res, url) {
   }
 
   if (url.pathname === '/api/license/verify' && req.method === 'GET') {
+    res.setHeader('cache-control', 'no-store');
     const key = url.searchParams.get('key') || '';
     const row = key ? await dbFind(key) : null;
     if (!row) return json(res, 200, { valid: false, reason: 'not found' });
@@ -502,6 +517,7 @@ async function handle(req, res, url) {
       valid: !expired && !inactive,
       tier: row.tier,
       expiresAt: row.expires_at,
+      autoRollback: !expired && !inactive && (row.tier === 'team' || (row.tier === 'pro' && row.expires_at === null)),
       status: expired ? 'expired' : row.status,
     });
   }
