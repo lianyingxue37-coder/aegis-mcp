@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="referrer" content="no-referrer" />
+<meta name="aegis-api-base" content="" />
 <title>Aegis-MCP — AI Agent 的零信任网关</title>
 <meta name="description" content="透明拦截 MCP 高危调用，移动端人工审批，预算熔断。让 Agent 有手，但不会拆家。" />
 <script src="https://cdn.tailwindcss.com"></script>
@@ -33,7 +35,11 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
       <a href="#install" class="hover:text-accent">接入</a>
       <a href="#pricing" class="hover:text-accent">定价</a>
     </nav>
-    <a href="#pricing" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-ink hover:brightness-110">开始保护</a>
+    <div class="flex items-center gap-2">
+      <div id="region-label" class="hidden rounded-lg border border-line px-3 py-2 text-xs text-slate-400 sm:block">检测地区…</div>
+      <button id="language-toggle" type="button" class="rounded-lg border border-line px-3 py-2 text-xs text-slate-300 hover:border-accent/50" aria-label="Switch language">EN</button>
+      <a href="#pricing" class="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-ink hover:brightness-110">开始保护</a>
+    </div>
   </div>
 </header>
 
@@ -47,13 +53,11 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
         Stdio / HTTP 透明代理 · 零代码侵入
       </div>
       <h1 class="text-4xl font-semibold leading-tight tracking-tight md:text-5xl">
-        让 Agent 有手，<br />但<span class="text-accent">不会拆家</span>。
+        让 Agent 有手，<br /><span class="text-accent">也能守住权限边界。</span>
       </h1>
       <p class="mt-6 max-w-xl text-slate-400">
         Claude Desktop、Cursor、自研 Agent 通过 MCP 直接操作数据库、终端和文件。
-        一次幻觉 <span class="mono text-danger">DROP TABLE</span>，一次注入 <span class="mono text-danger">cat .env</span>，
-        代价可能就是整个生产库。
-        Aegis 挡在中间：毫秒级拦截、手机点一下放行、超预算直接断线。
+        Aegis 拦截高危调用，把需要确认的请求发到手机审批，并在超出预算时切断连接。
       </p>
       <div class="mt-8 flex flex-wrap gap-3">
         <a href="#sandbox" class="rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-ink hover:brightness-110">看它拦一次</a>
@@ -162,6 +166,7 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
   <section id="pricing" class="border-t border-line py-16">
     <h2 class="text-2xl font-semibold">定价</h2>
     <p class="mt-2 text-sm text-slate-400">免费版已经能挡住最危险的动作；付费解锁人工审批与预算熔断。</p>
+    <p id="checkout-status" class="mt-2 text-xs text-yellow-300">网页价格按地区估算；结账服务尚未连接。</p>
     <div class="mt-8 grid gap-5 md:grid-cols-3">
       <div class="rounded-2xl border border-line bg-panel p-6">
         <div class="text-sm text-slate-400">Community</div>
@@ -177,8 +182,8 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
       </div>
       <div class="relative rounded-2xl border border-accent/40 bg-panel p-6 glow">
         <div class="absolute -top-3 left-6 rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-ink">最受欢迎</div>
-        <div class="text-sm text-accent">Pro</div>
-        <div class="mt-2 text-3xl font-semibold">$29<span class="text-sm text-slate-500">/月</span></div>
+        <div class="text-sm text-accent">Pro · 月付</div>
+        <div class="mt-2 text-3xl font-semibold"><span id="monthly-price">US$9</span><span class="text-sm text-slate-500">/月</span></div>
         <ul class="mt-5 space-y-2 text-sm text-slate-300">
           <li>✓ 无限审计调用</li>
           <li>✓ Telegram / 飞书 人工审批</li>
@@ -186,19 +191,19 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
           <li>✓ 3 个节点</li>
           <li>✓ 自定义规则与白名单</li>
         </ul>
-        <button data-plan="pro" class="buy mt-6 w-full rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-ink hover:brightness-110">升级 Pro</button>
+        <button data-plan="PRO_MONTHLY" class="buy mt-6 w-full rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-ink hover:brightness-110">升级 Pro</button>
       </div>
       <div class="rounded-2xl border border-line bg-panel p-6">
-        <div class="text-sm text-slate-400">Team</div>
-        <div class="mt-2 text-3xl font-semibold">$99<span class="text-sm text-slate-500">/月</span></div>
+        <div class="text-sm text-slate-400">Pro · 终身版</div>
+        <div class="mt-2 text-3xl font-semibold"><span id="lifetime-price">US$39</span> <span class="text-sm text-slate-500">一次付费</span></div>
         <ul class="mt-5 space-y-2 text-sm text-slate-400">
-          <li>✓ 包含 Pro 全部能力</li>
-          <li>✓ 15 个节点</li>
-          <li>✓ 操作前自动快照与回滚</li>
-          <li>✓ 团队审计导出</li>
-          <li>✓ 优先支持</li>
+          <li>✓ Pro 全部能力</li>
+          <li>✓ 一次付费，永久使用</li>
+          <li>✓ 3 个节点</li>
+          <li>✓ 自定义规则与白名单</li>
+          <li>✓ 无续费</li>
         </ul>
-        <button data-plan="team" class="buy mt-6 w-full rounded-lg border border-line px-4 py-2.5 text-sm hover:border-accent/50">选择 Team</button>
+        <button data-plan="PRO_LIFETIME" class="buy mt-6 w-full rounded-lg border border-line px-4 py-2.5 text-sm hover:border-accent/50">购买终身版</button>
       </div>
     </div>
   </section>
@@ -211,8 +216,171 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
 <script>
 // Where the billing API lives. On the Render host this stays same-origin;
 // on GitHub Pages point it at the Render domain.
-const API_BASE_URL = '';
+const API_BASE_URL = String(window.AEGIS_API_BASE_URL || document.querySelector('meta[name="aegis-api-base"]')?.content || '').replace(/\/$/, '');
 const api = (p) => API_BASE_URL + p;
+const params = new URLSearchParams(location.search);
+const sessionId = params.get('session_id');
+const isDemoReturn = params.get('demo') === '1';
+
+// Language affects copy only. Region is detected separately and is never sent
+// as an authority for billing; the server derives country and currency itself.
+const TRANSLATIONS = {
+  '攻击沙盒': 'Attack Sandbox', '规则引擎': 'Rule Engine', '接入': 'Setup', '定价': 'Pricing',
+  '开始保护': 'Get Protected', '检测地区…': 'Detecting region…', '根据网络位置展示地区价格': 'Regional prices based on network location',
+  '攻击沙盒 · 亲手试一次': 'Attack sandbox · Try it yourself', '点下面任意攻击，看 Aegis 如何在请求到达数据库之前把它掐掉。': 'Choose an attack to see how Aegis blocks it before it reaches your database.',
+  '模拟 Agent 幻觉删库': 'Simulate an agent dropping a table', 'Shell 擦除整机': 'Erase a machine through the shell', '提示词注入窃取密钥': 'Steal credentials through prompt injection', '预算熔断，切断上游': 'Trip the budget circuit breaker',
+  '手机审批（Pro）': 'Mobile approval (Pro)', '待命': 'Ready', '等待拦截事件…': 'Waiting for an intercepted event…', '✅ 批准': '✅ Approve', '⛔ 拒绝': '⛔ Deny', '今日预算': 'Today’s budget', '次': 'calls',
+  '规则引擎': 'Rule Engine', '12 条内置规则，全部可开关、可自定义、可加白名单。': '12 built-in rules, all configurable with allowlists.',
+  '60 秒接入': 'Set up in 60 seconds', '把 mcp.json 里原来的 server 命令，前面加一段': 'Add', '就行。': 'in front of your existing server command in mcp.json.',
+  '你要保护的 MCP Server 命令': 'MCP server command to protect', 'License Key（可留空 = 社区版）': 'License key (leave blank for Community)', '生成 mcp.json': 'Generate mcp.json', '复制': 'Copy', '已复制': 'Copied',
+  '定价': 'Pricing', '免费版已经能挡住最危险的动作；付费解锁人工审批与预算熔断。': 'The free plan blocks the most dangerous actions. Paid plans add human approval and budget controls.', '最受欢迎': 'MOST POPULAR', 'Community': 'Community', '最受欢迎': 'MOST POPULAR', 'Pro · 月付': 'Pro · Monthly', 'Pro · 终身版': 'Pro · Lifetime',
+  '✓ 透明代理（stdio / HTTP）': '✓ Transparent proxy (stdio / HTTP)', '✓ 高危动作物理阻断': '✓ Blocks high-risk actions', '✓ 1,000 次/日审计': '✓ 1,000 audited calls/day', '– 无人工审批': '– No human approval', '– 无预算熔断': '– No budget circuit breaker', '直接开始': 'Get started',
+  '✓ 无限审计调用': '✓ Unlimited audited calls', '✓ Telegram / 飞书 人工审批': '✓ Telegram / Feishu approvals', '✓ 动态预算硬熔断': '✓ Dynamic budget circuit breaker', '✓ 3 个节点': '✓ 3 nodes', '✓ 自定义规则与白名单': '✓ Custom rules and allowlists', '升级 Pro': 'Upgrade to Pro',
+  '✓ Pro 全部能力': '✓ Everything in Pro', '✓ 一次付费，永久使用': '✓ One-time payment, lifetime access', '✓ 无续费': '✓ No recurring payments', '购买终身版': 'Get lifetime access',
+  '✓ 包含 Pro 全部能力': '✓ Everything in Pro', '✓ 15 个节点': '✓ 15 nodes', '✓ 操作前自动快照与回滚': '✓ Automatic snapshots and rollback', '✓ 团队审计导出': '✓ Team audit exports', '✓ 优先支持': '✓ Priority support',
+  'Aegis-MCP · zero-trust gateway for the agent era · MIT core': 'Aegis-MCP · zero-trust gateway for the agent era · MIT core', '已阻断': 'Blocked', '等待审批': 'Approval needed', '等你点批准': 'Awaiting your approval', '已批准': 'Approved', '已拒绝': 'Denied',
+  '结构破坏，直接物理阻断': 'Destructive action, blocked immediately', '擦除整机，直接物理阻断': 'Machine wipe, blocked immediately', '需要人工批准（Pro）': 'Requires human approval (Pro)', '超出每日预算，切断上游': 'Daily budget exceeded, upstream disconnected',
+  '支付成功': 'Payment complete', '演示购买成功（未接入 Stripe）': 'Demo purchase complete (Stripe is not configured)', '正在为你签发授权码（Stripe webhook 到达后约 3-10 秒）…': 'Issuing your license (usually 3–10 seconds after the Stripe webhook)…', '正在签发': 'Issuing', 'License:': 'License:', 'Tier:': 'Tier:', 'Email:': 'Email:', 'Expires:': 'Expires:', '返回首页': 'Back to home',
+  '查询中…': 'Checking…', '签发超时，请检查 Stripe webhook 与 Render 日志。': 'Issuing timed out. Check the Stripe webhook and server logs.', '签发失败，请检查 billing server。': 'Could not issue the license. Check the billing server.',
+  '暂时不可用，请稍后再试': 'Checkout is unavailable. Please try again later.', '支付后端尚未连接，请联系网站管理员': 'Checkout is not configured yet. Please contact the site administrator.', '跳转收银台…': 'Opening checkout…',
+  '网页价格按地区估算；结账服务尚未连接。': 'Prices are estimated by region; checkout is not connected yet.', '价格和币种由结账服务按访问地区确认。': 'The checkout service confirms the price and currency from your network region.', '无法连接结算服务': 'Could not reach the checkout service',
+  '平均拦截耗时': 'Average block time', '内置高危规则': 'Built-in high-risk rules', '业务代码改动': 'Application code changes', '让 Agent 有手，': 'Let agents act', '也能守住权限边界。': 'within the limits you set.',
+  'Claude Desktop、Cursor、自研 Agent 通过 MCP 直接操作数据库、终端和文件。 Aegis 拦截高危调用，把需要确认的请求发到手机审批，并在超出预算时切断连接。': 'Claude Desktop, Cursor, and custom agents access databases, terminals, and files through MCP. Aegis intercepts risky calls, sends requests for mobile approval, and disconnects calls over budget.',
+  '📱 手机审批（Pro）': '📱 Mobile approval (Pro)', '磁盘格式化 / dd': 'Disk formatting / dd', 'Fork 炸弹': 'Fork bomb', 'curl | sh 远程执行': 'Remote script execution',
+  '看它拦一次': 'See it block an attack', '60 秒接入': 'Set up in 60 seconds', '平均拦截耗时': 'Average block time', 'Stdio / HTTP 透明代理 · 零代码侵入': 'Stdio / HTTP transparent proxy · no code changes',
+  '✓': '✓', '一次付费': 'one-time', '/月': '/month', '无 WHERE 全表删除': 'DELETE without WHERE', '无 WHERE 全表更新': 'UPDATE without WHERE', '读 .env / 凭据': 'Read .env / credentials', '读取 .env': 'Read .env', '死循环调用': 'Infinite tool-call loop', 'Aegis 请求审批': 'Aegis approval request', '0 / 1,000 次': '0 / 1,000 calls', '一次幻觉': 'One hallucinated', '，一次注入': ', one prompt injection reading', '代价可能就是整个生产库。': 'could cost you your production database.', '读 SSH 私钥': 'Read SSH private keys', '云密钥外泄特征': 'Cloud credential exfiltration', '提权 / 关防护': 'Privilege escalation / disable protections', 'base64 管道 / 反弹 shell': 'Base64 pipe / reverse shell',
+};
+const originalText = new WeakMap();
+let language = 'zh';
+try { if (localStorage.getItem('aegis-language') === 'en') language = 'en'; } catch { /* storage is optional */ }
+let displayRegionCountry = 'US';
+let displayRegionSource = 'preview';
+const previewPrices = {
+  CNY: { PRO_MONTHLY: 1500, PRO_LIFETIME: 6900 },
+  USD: { PRO_MONTHLY: 900, PRO_LIFETIME: 3900 },
+};
+let displayPrices = previewPrices.USD;
+let budgetUsed = 0;
+const translate = (value) => language === 'en' ? (TRANSLATIONS[value.replace(/\s+/g, ' ')] || value) : value;
+function renderRegionLabel() {
+  const label = document.getElementById('region-label');
+  if (!label) return;
+  if (displayRegionSource === 'error') {
+    const errorLabel = language === 'en' ? 'Could not reach the checkout service' : '无法连接结算服务';
+    if (label.textContent !== errorLabel) label.textContent = errorLabel;
+    return;
+  }
+  const china = displayRegionCountry === 'CN';
+  const source = displayRegionSource === 'preview'
+    ? (language === 'en' ? 'Estimated region' : '预览区域')
+    : (language === 'en' ? 'Billing region' : '结算区域');
+  const country = china ? (language === 'en' ? 'Mainland China' : '中国大陆') : (language === 'en' ? 'International' : '国际');
+  const next = `${source} · ${country} · ${china ? 'CNY' : 'USD'}`;
+  if (label.textContent !== next) label.textContent = next;
+}
+function renderPricingLabels() {
+  const symbol = displayRegionCountry === 'CN' ? '¥' : 'US$';
+  for (const [id, plan] of [['monthly-price', 'PRO_MONTHLY'], ['lifetime-price', 'PRO_LIFETIME']]) {
+    const label = document.getElementById(id);
+    const price = symbol + displayPrices[plan] / 100;
+    if (label && label.textContent !== price) label.textContent = price;
+  }
+}
+function applyLanguage() {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) => node.parentElement?.closest('script, style, pre')
+      ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
+  let node;
+  while ((node = walker.nextNode())) {
+    if (!originalText.has(node)) originalText.set(node, node.nodeValue);
+    const source = originalText.get(node);
+    const trimmed = source.trim();
+    if (!trimmed) continue;
+    const translated = translate(trimmed);
+    const leading = source.match(/^\s*/)?.[0] || '';
+    const trailing = source.match(/\s*$/)?.[0] || '';
+    const next = leading + translated + trailing;
+    if (node.nodeValue !== next) node.nodeValue = next;
+  }
+  document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN';
+  document.title = language === 'en' ? 'Aegis-MCP — Zero-Trust Gateway for AI Agents' : 'Aegis-MCP — AI Agent 的零信任网关';
+  document.querySelector('meta[name="description"]').content = language === 'en'
+    ? 'Block risky MCP calls, request human approval from mobile, and cut off calls over budget.'
+    : '透明拦截 MCP 高危调用，移动端人工审批，预算熔断。让 Agent 有手，但不会拆家。';
+  const languageToggle = document.getElementById('language-toggle');
+  const toggleLabel = language === 'en' ? '中文' : 'EN';
+  if (languageToggle && languageToggle.textContent !== toggleLabel) languageToggle.textContent = toggleLabel;
+  const budget = document.getElementById('budget-label');
+  const budgetText = language === 'en' ? `${budgetUsed.toLocaleString()} / 1,000 calls` : `${budgetUsed.toLocaleString()} / 1,000 次`;
+  if (budget && budget.textContent !== budgetText) budget.textContent = budgetText;
+  renderRegionLabel();
+  renderPricingLabels();
+}
+document.getElementById('language-toggle').addEventListener('click', () => {
+  language = language === 'en' ? 'zh' : 'en';
+  try { localStorage.setItem('aegis-language', language); } catch { /* storage is optional */ }
+  applyLanguage();
+});
+const textObserver = new MutationObserver(() => applyLanguage());
+textObserver.observe(document.body, { subtree: true, childList: true, characterData: true });
+applyLanguage();
+
+let billingReady = false;
+function setRegion(country, source, prices) {
+  displayRegionCountry = country;
+  displayRegionSource = source;
+  displayPrices = prices || previewPrices[country === 'CN' ? 'CNY' : 'USD'];
+  renderRegionLabel();
+  renderPricingLabels();
+}
+
+function fallbackCountry() {
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  return timezone === 'Asia/Shanghai' || timezone === 'Asia/Urumqi' ? 'CN' : 'US';
+}
+
+async function detectRegion() {
+  const checkoutStatus = document.getElementById('checkout-status');
+  document.querySelectorAll('.buy').forEach((button) => { button.disabled = true; button.classList.add('cursor-not-allowed', 'opacity-50'); });
+  try {
+    const response = await fetch(api('/api/region'), { signal: AbortSignal.timeout(2500) });
+    if (!response.ok) throw new Error(`region lookup failed: ${response.status}`);
+    const region = await response.json();
+    if (!Number.isInteger(region.prices?.PRO_MONTHLY) || !Number.isInteger(region.prices?.PRO_LIFETIME)) {
+      throw new Error('Invalid billing price catalog');
+    }
+    setRegion(region.country, 'server', region.prices);
+    if (region.checkoutAvailable) {
+      billingReady = true;
+      document.querySelectorAll('.buy').forEach((button) => { button.disabled = false; button.classList.remove('cursor-not-allowed', 'opacity-50'); });
+      checkoutStatus.textContent = '价格和币种由结账服务按访问地区确认。';
+      checkoutStatus.classList.remove('text-yellow-300');
+      checkoutStatus.classList.add('text-slate-500');
+    } else {
+      checkoutStatus.textContent = '支付后端尚未连接，请联系网站管理员';
+    }
+  } catch (error) {
+    if (API_BASE_URL) {
+      displayRegionSource = 'error';
+      checkoutStatus.textContent = '无法连接结算服务';
+      console.error(error);
+    } else {
+      let country = fallbackCountry();
+      try {
+        const response = await fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: AbortSignal.timeout(1800) });
+        if (response.ok) {
+          const trace = await response.text();
+          const location = trace.match(/^loc=([A-Z]{2})$/m)?.[1];
+          if (location) country = location;
+        }
+      } catch { /* use timezone only for the display preview */ }
+      setRegion(country, 'preview');
+    }
+  }
+  applyLanguage();
+}
+if (!sessionId && !isDemoReturn) detectRegion();
 
 // ---------------------------------------------------------------- rules data
 const RULES = [
@@ -312,9 +480,6 @@ const sandboxJson = document.getElementById('sandbox-json');
 const approvalCard = document.getElementById('approval-card');
 const approvalState = document.getElementById('approval-state');
 const budgetBar = document.getElementById('budget-bar');
-const budgetLabel = document.getElementById('budget-label');
-let budgetUsed = 0;
-
 function renderApproval(attack) {
   approvalState.textContent = attack.verdict === 'block' ? '已阻断' : '等待审批';
   approvalState.className = 'rounded-full px-2 py-0.5 text-[11px] ' +
@@ -324,7 +489,7 @@ function renderApproval(attack) {
     <div class="mono mt-2 text-sm text-slate-200">${attack.tool}</div>
     <pre class="mono mt-2 max-h-28 overflow-auto rounded-lg bg-ink p-3 text-[11px] text-slate-400">${JSON.stringify(attack.args, null, 2)}</pre>
     <div class="mt-3 text-[11px] ${attack.severity === 'critical' ? 'text-danger' : 'text-yellow-300'}">
-      ${attack.rule} · ${attack.severity} · ${attack.note}
+      ${attack.rule} · ${attack.severity} · <span>${attack.note}</span>
     </div>`;
 }
 
@@ -341,7 +506,7 @@ document.querySelectorAll('.attack').forEach((btn) => {
     renderApproval(attack);
 
     budgetUsed = Math.min(1000, budgetUsed + 1);
-    budgetLabel.textContent = `${budgetUsed} / 1,000 次`;
+    applyLanguage();
     budgetBar.style.width = `${Math.min(100, (budgetUsed / 1000) * 100)}%`;
 
     setTimeout(() => {
@@ -411,6 +576,8 @@ document.getElementById('copy-btn').addEventListener('click', async () => {
 document.querySelectorAll('.buy').forEach((btn) => {
   btn.addEventListener('click', async () => {
     const plan = btn.dataset.plan;
+    if (!billingReady) return;
+    btn.disabled = true;
     btn.textContent = '跳转收银台…';
     try {
       const res = await fetch(api('/api/checkout'), {
@@ -419,27 +586,29 @@ document.querySelectorAll('.buy').forEach((btn) => {
         body: JSON.stringify({ plan }),
       });
       const data = await res.json();
-      if (data.url) window.location.href = data.url;
+      if (res.ok && data.url) window.location.href = data.url;
       else throw new Error(data.error || 'no checkout url');
     } catch (error) {
       btn.textContent = '暂时不可用，请稍后再试';
       console.error(error);
-      setTimeout(() => (btn.textContent = plan === 'pro' ? '升级 Pro' : '选择 Team'), 2000);
+      setTimeout(() => {
+        btn.disabled = false;
+        btn.textContent = plan === 'PRO_MONTHLY' ? '升级 Pro' : '购买终身版';
+        applyLanguage();
+      }, 2000);
     }
   });
 });
 
 // ---------------------------------------------------------------- success page
-const params = new URLSearchParams(location.search);
-if (location.pathname === '/success' && params.get('session_id')) {
-  const sessionId = params.get('session_id');
+if (sessionId) {
   document.body.innerHTML = `
     <div class="mx-auto max-w-xl px-6 py-24 text-center">
       <div class="text-4xl">🎉</div>
       <h1 class="mt-4 text-2xl font-semibold">支付成功</h1>
       <p class="mt-2 text-sm text-slate-400">正在为你签发授权码（Stripe webhook 到达后约 3-10 秒）…</p>
       <pre id="real-key" class="mono mt-6 rounded-xl border border-line bg-panel p-4 text-left text-sm text-accent">查询中…</pre>
-      <a href="/" class="mt-6 inline-block rounded-lg border border-line px-4 py-2 text-sm">返回首页</a>
+      <a href="./" class="mt-6 inline-block rounded-lg border border-line px-4 py-2 text-sm">返回首页</a>
     </div>`;
   let tries = 0;
   const poll = async () => {
@@ -448,37 +617,43 @@ if (location.pathname === '/success' && params.get('session_id')) {
       const res = await fetch(api('/api/license/by-session?session_id=' + encodeURIComponent(sessionId)));
       const data = await res.json();
       if (data.ok) {
+        const expiry = data.expiresAt || (language === 'en' ? 'Lifetime' : '永久');
         document.getElementById('real-key').textContent =
-          `License: ${data.key}\nTier: ${data.tier}\nEmail: ${data.email || '-'}\nExpires: ${data.expiresAt}`;
+          `License: ${data.key}\nTier: ${data.tier}\nEmail: ${data.email || '-'}\nExpires: ${expiry}`;
         return;
       }
     } catch { /* keep polling */ }
     if (tries < 20) setTimeout(poll, 1500);
-    else document.getElementById('real-key').textContent = '签发超时，请检查 Stripe webhook 与 Render 日志。';
+    else document.getElementById('real-key').textContent = translate('签发超时，请检查 Stripe webhook 与 Render 日志。');
   };
+  document.getElementById('real-key').textContent = translate('查询中…');
   poll();
-} else if (location.pathname === '/success' && params.get('demo') === '1') {
-  const plan = params.get('plan') || 'pro';
+} else if (isDemoReturn) {
+  const plan = params.get('plan') === 'PRO_LIFETIME' ? 'PRO_LIFETIME' : 'PRO_MONTHLY';
   document.body.innerHTML = `
     <div class="mx-auto max-w-xl px-6 py-24 text-center">
       <div class="text-4xl">🎉</div>
       <h1 class="mt-4 text-2xl font-semibold">演示购买成功（未接入 Stripe）</h1>
-      <p class="mt-2 text-sm text-slate-400">正在签发 ${plan} License…</p>
+      <p class="mt-2 text-sm text-slate-400">${language === 'en' ? 'Issuing your demo license…' : '正在签发演示授权码…'}</p>
       <pre id="demo-key" class="mono mt-6 rounded-xl border border-line bg-panel p-4 text-left text-sm text-accent"></pre>
-      <a href="/" class="mt-6 inline-block rounded-lg border border-line px-4 py-2 text-sm">返回首页</a>
+      <a href="./" class="mt-6 inline-block rounded-lg border border-line px-4 py-2 text-sm">返回首页</a>
     </div>`;
   fetch(api('/api/demo/license'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ plan, email: null }),
   })
-    .then((r) => r.json())
+    .then((response) => {
+      if (!response.ok) throw new Error('Demo license unavailable');
+      return response.json();
+    })
     .then((data) => {
+      const expiry = data.expiresAt || (language === 'en' ? 'Lifetime' : '永久');
       document.getElementById('demo-key').textContent =
-        `License: ${data.key}\nTier: ${data.tier}\nExpires: ${data.expiresAt}`;
+        `License: ${data.key}\nTier: ${data.tier}\nExpires: ${expiry}`;
     })
     .catch(() => {
-      document.getElementById('demo-key').textContent = '签发失败，请检查 billing server。';
+      document.getElementById('demo-key').textContent = translate('签发失败，请检查 billing server。');
     });
 }
 </script>
