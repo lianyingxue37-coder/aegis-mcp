@@ -7,7 +7,7 @@
  * Stripe, Supabase (PostgREST) and Resend directly. Every integration degrades
  * gracefully so the server runs locally with no keys at all.
  *
- *   POST /api/checkout          { plan: "pro" | "team" }
+ *   POST /api/checkout          { plan: "PRO_MONTHLY" | "PRO_LIFETIME" }
  *   POST /webhook/stripe        Stripe webhook (raw body, signature verified)
  *   GET  /api/license/verify    ?key=AEGIS-...
  *   POST /api/license/activate  { key, node }
@@ -19,6 +19,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const net = require('net');
 
 const PORT = Number(process.env.PORT || 8787);
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
@@ -27,9 +28,21 @@ const FRONTEND_URL = (process.env.FRONTEND_URL || PUBLIC_BASE_URL).replace(/\/$/
 const WEB_DIR = path.join(__dirname, '..', 'web');
 
 const PLANS = {
-  pro: { tier: 'pro', priceEnv: 'STRIPE_PRICE_PRO', amount: 2900, label: 'Pro' },
-  team: { tier: 'team', priceEnv: 'STRIPE_PRICE_TEAM', amount: 9900, label: 'Team' },
+  PRO_MONTHLY: {
+    tier: 'pro', billingType: 'subscription', interval: 'month',
+    amount: { usd: 900, cny: 1500 }, label: 'Pro Monthly',
+  },
+  PRO_LIFETIME: {
+    tier: 'pro', billingType: 'payment',
+    amount: { usd: 3900, cny: 6900 }, label: 'Pro Lifetime',
+  },
 };
+
+function getPlanCode(value) {
+  const code = value === 'pro' ? 'PRO_MONTHLY' : value;
+  return typeof code === 'string' && Object.hasOwn(PLANS, code) ? code : null;
+}
+const COUNTRY_HEADERS = new Set(['cf-ipcountry', 'x-vercel-ip-country']);
 
 // ------------------------------------------------------------------ storage
 
@@ -45,6 +58,11 @@ function supabaseConfigured() {
 
 async function dbInsert(row) {
   if (!supabaseConfigured()) {
+    if (row.stripe_session_id) {
+      for (const current of memory.values()) {
+        if (current.stripe_session_id === row.stripe_session_id) return null;
+      }
+    }
     memory.set(row.key, row);
     return row;
   }
@@ -58,6 +76,7 @@ async function dbInsert(row) {
     },
     body: JSON.stringify(row),
   });
+  if (res.status === 409 && row.stripe_session_id && await dbFindBySession(row.stripe_session_id)) return null;
   if (!res.ok) throw new Error(`supabase insert failed: ${res.status} ${await res.text()}`);
   const rows = await res.json();
   return rows[0] || row;
@@ -94,16 +113,45 @@ async function dbFindBySession(sessionId) {
   return rows[0] || null;
 }
 
-async function dbRevokeByCustomer(customerId) {
+async function dbRenewSubscription(subscriptionId, expiry) {
   if (!supabaseConfigured()) {
     let changed = 0;
     for (const [key, row] of memory) {
-      if (row.stripe_customer_id === customerId) { memory.set(key, { ...row, status: 'revoked' }); changed += 1; }
+      if (row.stripe_subscription_id === subscriptionId && row.status === 'active' && row.expires_at < expiry) {
+        memory.set(key, { ...row, expires_at: expiry });
+        changed += 1;
+      }
     }
     return changed;
   }
   const res = await fetch(
-    `${process.env.SUPABASE_URL}/rest/v1/aegis_licenses?stripe_customer_id=eq.${encodeURIComponent(customerId)}`,
+    `${process.env.SUPABASE_URL}/rest/v1/aegis_licenses?stripe_subscription_id=eq.${encodeURIComponent(subscriptionId)}&status=eq.active&expires_at=lt.${encodeURIComponent(expiry)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        apikey: process.env.SUPABASE_SERVICE_ROLE_KEY,
+        authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+        'content-type': 'application/json',
+        prefer: 'return=representation',
+      },
+      body: JSON.stringify({ expires_at: expiry }),
+    },
+  );
+  if (!res.ok) throw new Error(`supabase subscription update failed: ${res.status}`);
+  const rows = await res.json();
+  return Array.isArray(rows) ? rows.length : 0;
+}
+
+async function dbRevokeBySubscription(subscriptionId) {
+  if (!supabaseConfigured()) {
+    let changed = 0;
+    for (const [key, row] of memory) {
+      if (row.stripe_subscription_id === subscriptionId) { memory.set(key, { ...row, status: 'revoked' }); changed += 1; }
+    }
+    return changed;
+  }
+  const res = await fetch(
+    `${process.env.SUPABASE_URL}/rest/v1/aegis_licenses?stripe_subscription_id=eq.${encodeURIComponent(subscriptionId)}`,
     {
       method: 'PATCH',
       headers: {
@@ -145,9 +193,11 @@ function issueKey(tier) {
   return `AEGIS-${String(tier).toUpperCase()}-${random.match(/.{1,6}/g).join('-')}`;
 }
 
-async function createLicense({ tier, email, source, stripeSessionId, customerId }) {
+async function createLicense({ tier, email, source, stripeSessionId, customerId, subscriptionId, expiresAt }) {
   const key = issueKey(tier);
-  const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+  const licenseExpiresAt = expiresAt === undefined
+    ? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
+    : expiresAt;
   const row = {
     key,
     tier,
@@ -156,13 +206,13 @@ async function createLicense({ tier, email, source, stripeSessionId, customerId 
     source: source || 'stripe',
     stripe_session_id: stripeSessionId || null,
     stripe_customer_id: customerId || null,
+    stripe_subscription_id: subscriptionId || null,
     issued_at: new Date().toISOString(),
-    expires_at: expiresAt,
+    expires_at: licenseExpiresAt,
     activations: 0,
     last_node: null,
   };
-  await dbInsert(row);
-  return row;
+  return dbInsert(row);
 }
 
 // ------------------------------------------------------------------ email
@@ -209,32 +259,113 @@ async function sendLicenseMail({ to, key, tier }) {
 
 // ------------------------------------------------------------------ stripe
 
-async function createCheckoutSession(planKey, origin) {
-  const plan = PLANS[planKey];
-  if (!plan) throw Object.assign(new Error('unknown plan'), { status: 400 });
+function normalizeCountry(value) {
+  const country = String(value || '').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(country) && country !== 'XX' && country !== 'T1' ? country : null;
+}
 
-  if (!process.env.STRIPE_SECRET_KEY) {
-    // Demo mode: no Stripe configured, simulate a successful purchase locally.
-    return { url: `${origin}/success?demo=1&plan=${planKey}`, demo: true };
+function isPublicIp(ip) {
+  if (!net.isIP(ip)) return false;
+  const value = ip.toLowerCase();
+  if (value === '::1' || value.startsWith('fc') || value.startsWith('fd') || value.startsWith('fe80:')) return false;
+  if (net.isIPv4(value)) {
+    const [a, b] = value.split('.').map(Number);
+    return !(a === 0 || a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a >= 224);
+  }
+  return !value.startsWith('::ffff:127.') && !value.startsWith('::ffff:10.') && !value.startsWith('::ffff:192.168.');
+}
+
+function getRequestIp(req) {
+  const configuredHeader = String(process.env.TRUSTED_CLIENT_IP_HEADER || '').trim().toLowerCase();
+  let raw = configuredHeader ? req.headers[configuredHeader] : req.socket.remoteAddress;
+  if (Array.isArray(raw)) raw = raw[0];
+  // Configure this only when the ingress proxy overwrites the selected header.
+  let ip = String(raw || '').split(',')[0].trim().replace(/^\[|\]$/g, '').replace(/%[\w.-]+$/, '');
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  return isPublicIp(ip) ? ip : null;
+}
+
+async function resolveBillingCountry(req) {
+  const countryHeader = String(process.env.TRUSTED_COUNTRY_HEADER || '').trim().toLowerCase();
+  if (COUNTRY_HEADERS.has(countryHeader)) {
+    const headerValue = req.headers[countryHeader];
+    const country = normalizeCountry(Array.isArray(headerValue) ? headerValue[0] : headerValue);
+    if (country) return country;
   }
 
-  const price = process.env[plan.priceEnv];
+  const ip = getRequestIp(req);
+  if (ip) {
+    try {
+      const response = await fetch(`https://api.country.is/${encodeURIComponent(ip)}`, { signal: AbortSignal.timeout(1500) });
+      if (response.ok) {
+        const result = await response.json();
+        const country = normalizeCountry(result.country);
+        if (country) return country;
+      }
+    } catch {
+      // Geolocation is best-effort; unknown locations use the configured default.
+    }
+  }
+
+  return normalizeCountry(process.env.DEFAULT_BILLING_COUNTRY) || 'US';
+}
+
+function pricingForCountry(country) {
+  const currency = country === 'CN' ? 'cny' : 'usd';
+  return {
+    country,
+    currency,
+    prices: {
+      PRO_MONTHLY: PLANS.PRO_MONTHLY.amount[currency],
+      PRO_LIFETIME: PLANS.PRO_LIFETIME.amount[currency],
+    },
+  };
+}
+
+function demoCheckoutEnabled() {
+  return process.env.NODE_ENV !== 'production' && process.env.ALLOW_DEMO_CHECKOUT === 'true';
+}
+
+function stripeCheckoutConfigured() {
+  return Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET);
+}
+
+function checkoutAvailable() {
+  return process.env.STRIPE_SECRET_KEY ? stripeCheckoutConfigured() : demoCheckoutEnabled();
+}
+
+async function createCheckoutSession(planKey, req) {
+  const normalizedPlanKey = getPlanCode(planKey);
+  if (!normalizedPlanKey) throw Object.assign(new Error('unknown plan'), { status: 400 });
+  if (!checkoutAvailable()) throw Object.assign(new Error('billing is not configured'), { status: 503 });
+  const plan = PLANS[normalizedPlanKey];
+  const country = await resolveBillingCountry(req);
+  const { currency } = pricingForCountry(country);
+  const amount = plan.amount[currency];
+  const metadata = {
+    plan_code: normalizedPlanKey,
+    country,
+    currency,
+  };
+
+  if (!process.env.STRIPE_SECRET_KEY) {
+    const query = new URLSearchParams({ demo: '1', plan: normalizedPlanKey });
+    return { url: `${FRONTEND_URL}/?${query}`, demo: true, country, currency };
+  }
+
   const body = new URLSearchParams({
-    mode: 'subscription',
-    success_url: `${FRONTEND_URL}/success?session_id={CHECKOUT_SESSION_ID}`,
+    mode: plan.billingType,
+    'adaptive_pricing[enabled]': 'false',
+    success_url: `${FRONTEND_URL}/?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${FRONTEND_URL}/#pricing`,
     'line_items[0][quantity]': '1',
-    'line_items[0][price_data][currency]': 'usd',
-    'line_items[0][price_data][unit_amount]': String(plan.amount),
-    'line_items[0][price_data][recurring][interval]': 'month',
+    'line_items[0][price_data][currency]': currency,
+    'line_items[0][price_data][unit_amount]': String(amount),
     'line_items[0][price_data][product_data][name]': `Aegis-MCP ${plan.label}`,
   });
-  if (price) {
-    body.delete('line_items[0][price_data][currency]');
-    body.delete('line_items[0][price_data][unit_amount]');
-    body.delete('line_items[0][price_data][recurring][interval]');
-    body.delete('line_items[0][price_data][product_data][name]');
-    body.set('line_items[0][price]', price);
+  for (const [key, value] of Object.entries(metadata)) body.set(`metadata[${key}]`, value);
+  if (plan.billingType === 'subscription') {
+    body.set('line_items[0][price_data][recurring][interval]', plan.interval);
   }
 
   const res = await fetch('https://api.stripe.com/v1/checkout/sessions', {
@@ -247,16 +378,20 @@ async function createCheckoutSession(planKey, origin) {
   });
   if (!res.ok) throw new Error(`stripe checkout failed: ${res.status} ${await res.text()}`);
   const session = await res.json();
-  return { url: session.url, id: session.id };
+  return { url: session.url, id: session.id, country, currency };
 }
 
 function verifyStripeSignature(rawBody, header) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
-  if (!secret) return { ok: true, reason: 'no webhook secret configured (dev mode)' };
-  const parts = Object.fromEntries(String(header || '').split(',').map((p) => p.split('=')));
-  if (!parts.t || !parts.v1) return { ok: false, reason: 'malformed signature header' };
-  const expected = crypto.createHmac('sha256', secret).update(`${parts.t}.${rawBody}`).digest('hex');
-  const ok = crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(parts.v1.padEnd(expected.length).slice(0, expected.length)));
+  if (!secret) return { ok: false, reason: 'webhook secret missing' };
+  const parts = String(header || '').split(',').map((part) => part.trim());
+  const timestamp = parts.find((part) => part.startsWith('t='))?.slice(2);
+  if (!/^\d+$/.test(timestamp || '') || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) {
+    return { ok: false, reason: 'invalid signature timestamp' };
+  }
+  const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest();
+  const ok = parts.some((part) => /^v1=[0-9a-f]{64}$/i.test(part)
+    && crypto.timingSafeEqual(expected, Buffer.from(part.slice(3), 'hex')));
   return { ok, reason: ok ? 'verified' : 'signature mismatch' };
 }
 
@@ -266,6 +401,20 @@ function json(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(body) });
   res.end(body);
+}
+
+function applyCors(req, res) {
+  const requestOrigin = req.headers.origin;
+  if (!requestOrigin) return;
+  const allowedOrigins = new Set([FRONTEND_URL, `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
+  let configuredOrigin = FRONTEND_URL;
+  try { configuredOrigin = new URL(FRONTEND_URL).origin; } catch { /* FRONTEND_URL is validated by deployment config */ }
+  allowedOrigins.add(configuredOrigin);
+  if (!allowedOrigins.has(requestOrigin)) return;
+  res.setHeader('access-control-allow-origin', requestOrigin);
+  res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+  res.setHeader('access-control-allow-headers', 'content-type');
+  res.setHeader('vary', 'Origin');
 }
 
 function readBody(req, limit = 1_000_000) {
@@ -310,7 +459,11 @@ function serveStatic(res, urlPath) {
 // ------------------------------------------------------------------ routes
 
 async function handle(req, res, url) {
-  const origin = `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host || `localhost:${PORT}`}`;
+  applyCors(req, res);
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    return res.end();
+  }
 
   if (url.pathname === '/api/health') {
     return json(res, 200, {
@@ -326,10 +479,16 @@ async function handle(req, res, url) {
     });
   }
 
+  if (url.pathname === '/api/region' && req.method === 'GET') {
+    const country = await resolveBillingCountry(req);
+    res.setHeader('cache-control', 'no-store');
+    return json(res, 200, { ...pricingForCountry(country), checkoutAvailable: checkoutAvailable() });
+  }
+
   if (url.pathname === '/api/checkout' && req.method === 'POST') {
     const raw = await readBody(req);
     const payload = raw.length ? JSON.parse(raw.toString('utf8')) : {};
-    const session = await createCheckoutSession(payload.plan, origin);
+    const session = await createCheckoutSession(payload?.plan, req);
     return json(res, 200, session);
   }
 
@@ -372,26 +531,56 @@ async function handle(req, res, url) {
       return json(res, 400, { received: false, error: 'bad json' });
     }
 
-    if (event.type === 'checkout.session.completed' || event.type === 'invoice.paid') {
+    if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
       const object = event.data?.object || {};
+      if (object.payment_status !== 'paid' || !object.id) return json(res, 200, { received: true });
+      const sessionId = object.id;
       const email = object.customer_details?.email || object.customer_email || null;
-      const amount = object.amount_total || object.amount_paid || 0;
-      const tier = amount >= 9900 ? 'team' : amount >= 2900 ? 'pro' : 'pro';
+      const metadata = object.metadata || {};
+      const plan = PLANS[getPlanCode(metadata.plan_code)];
+      // Checkouts created before regional pricing returned under this path.
+      const legacyCheckout = !metadata.plan_code && object.mode === 'subscription'
+        && object.success_url === `${FRONTEND_URL}/success?session_id={CHECKOUT_SESSION_ID}`;
+      if (!plan && !legacyCheckout) return json(res, 200, { received: true });
+      if (plan && (object.mode !== plan.billingType || !Object.hasOwn(plan.amount, object.currency) || object.currency !== metadata.currency
+        || object.amount_subtotal !== plan.amount[metadata.currency])) {
+        return json(res, 200, { received: true, priceMismatch: true });
+      }
+      if (await dbFindBySession(sessionId)) return json(res, 200, { received: true, duplicate: true });
+      const tier = plan?.tier || (object.amount_total >= 9900 ? 'team' : 'pro');
+      const isLifetime = plan?.billingType === 'payment';
+      const subscriptionId = typeof object.subscription === 'string' ? object.subscription : object.subscription?.id;
+      const expiresAt = isLifetime ? null : new Date(Date.now() + 35 * 24 * 60 * 60 * 1000).toISOString();
       const license = await createLicense({
         tier,
         email,
-        source: event.type,
-        stripeSessionId: object.id,
+        source: 'stripe_checkout',
+        stripeSessionId: sessionId,
         customerId: object.customer,
+        subscriptionId,
+        expiresAt,
       });
+      if (!license) return json(res, 200, { received: true, duplicate: true });
       if (email) await sendLicenseMail({ to: email, key: license.key, tier });
-      console.log(`[webhook] ${event.type} -> ${tier} key=${license.key.slice(0, 18)}… email=${email}`);
+      console.log(`[webhook] ${event.type} -> ${tier} license issued`);
+    }
+    if (event.type === 'invoice.paid') {
+      const invoice = event.data?.object || {};
+      const subscriptionId = typeof invoice.subscription === 'string'
+        ? invoice.subscription
+        : invoice.parent?.subscription_details?.subscription;
+      const ends = (invoice.lines?.data || []).map((line) => line.period?.end).filter(Number.isFinite);
+      if (subscriptionId && ends.length) {
+        const expiresAt = new Date(Math.max(...ends) * 1000).toISOString();
+        const updated = await dbRenewSubscription(subscriptionId, expiresAt);
+        if (updated) console.log(`[webhook] invoice.paid -> renewed ${updated} license(s) until ${expiresAt}`);
+      }
     }
     if (event.type === 'customer.subscription.deleted') {
-      const customer = event.data?.object?.customer;
-      if (customer) {
-        const revoked = await dbRevokeByCustomer(customer);
-        console.log(`[webhook] subscription.deleted -> revoked ${revoked} license(s) for ${customer}`);
+      const subscriptionId = event.data?.object?.id;
+      if (subscriptionId) {
+        const revoked = await dbRevokeBySubscription(subscriptionId);
+        console.log(`[webhook] subscription.deleted -> revoked ${revoked} license(s) for subscription ${subscriptionId}`);
       }
     }
 
@@ -400,6 +589,7 @@ async function handle(req, res, url) {
 
   // success page lookup: turn a Stripe session id into the issued key
   if (url.pathname === '/api/license/by-session' && req.method === 'GET') {
+    res.setHeader('cache-control', 'no-store');
     const sessionId = url.searchParams.get('session_id') || '';
     if (!sessionId) return json(res, 400, { ok: false, error: 'session_id required' });
     const row = await dbFindBySession(sessionId);
@@ -409,14 +599,22 @@ async function handle(req, res, url) {
 
   // demo helper: issue a key without Stripe (only when Stripe is unconfigured)
   if (url.pathname === '/api/demo/license' && req.method === 'POST') {
-    if (process.env.STRIPE_SECRET_KEY) return json(res, 403, { error: 'demo disabled' });
+    if (process.env.STRIPE_SECRET_KEY || !demoCheckoutEnabled()) return json(res, 403, { error: 'demo disabled' });
     const raw = await readBody(req);
-    const { plan = 'pro', email = null } = raw.length ? JSON.parse(raw.toString('utf8')) : {};
-    const license = await createLicense({ tier: plan, email, source: 'demo' });
+    const { plan: requestedPlan = 'PRO_MONTHLY', email = null } = raw.length ? JSON.parse(raw.toString('utf8')) : {};
+    const plan = PLANS[getPlanCode(requestedPlan)];
+    if (!plan) return json(res, 400, { error: 'unknown plan' });
+    const license = await createLicense({
+      tier: plan.tier,
+      email,
+      source: 'demo',
+      expiresAt: plan.billingType === 'payment' ? null : undefined,
+    });
     return json(res, 200, { key: license.key, tier: license.tier, expiresAt: license.expires_at });
   }
 
-  if (req.method === 'GET' && serveStatic(res, url.pathname === '/' ? '/index.html' : url.pathname)) return;
+  const staticPath = url.pathname === '/' || url.pathname === '/success' ? '/index.html' : url.pathname;
+  if (req.method === 'GET' && serveStatic(res, staticPath)) return;
 
   return json(res, 404, { error: 'not found' });
 }

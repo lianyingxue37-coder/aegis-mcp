@@ -17,15 +17,19 @@ Agent  <--stdio/HTTP-->  Aegis proxy  <--stdio-->  MCP server (fs / postgres / s
 
 ## What it does
 
-| Capability | Free | Pro ($29/mo) | Team ($99/mo) |
+| Capability | Community | Pro monthly | Pro lifetime |
 |---|---|---|---|
 | Transparent stdio/HTTP proxy | yes | yes | yes |
 | Rule-based destructive-call interception | yes (block) | yes (approval) | yes (approval) |
 | Daily audit limit | 1,000 | unlimited | unlimited |
 | Mobile approval (Telegram / Feishu) | – | yes | yes |
 | Dynamic budget circuit breaker | – | yes | yes |
-| Nodes | 1 | 3 | 15 |
-| Pre-op snapshot & rollback | – | – | yes |
+| Nodes | 1 | 3 | 3 |
+| Pre-op snapshot & rollback | – | – | – |
+
+Pro monthly is ¥15/month in mainland China and $9/month elsewhere. Pro lifetime is
+¥69 or $39 as a one-time purchase. The billing server determines the country and
+currency; the website language setting does not change the price region.
 
 ## Quick start (local)
 
@@ -54,7 +58,7 @@ Then point Claude Desktop's `mcp.json` at `node <path>/cli/cli.js -- <server>`.
 
 ```
 cli/      stdio proxy: JSON-RPC pipe, rules, approval, budget, audit, license
-billing/  Express + Stripe webhooks + Supabase + Resend license delivery
+billing/  built-in HTTP server + Stripe webhooks + Supabase + Resend license delivery
 web/      single-file marketing site, live sandbox, mcp.json generator
 docs/     architecture, rules, deployment
 auto_deploy.js  create GitHub repos, push, enable Pages, npm publish
@@ -68,5 +72,5 @@ high-risk calls blocked instead of prompted.
 
 ## License
 
-MIT for the community core. Pro/Team capabilities are gated by license key checks in
+MIT for the community core. Pro capabilities are gated by license key checks in
 `cli/lib/license.js` and enforced server-side in `billing/`.

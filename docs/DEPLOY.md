@@ -7,7 +7,7 @@ npm test                       # 4 组测试：规则 / 透传 / 白名单 / 审
 npm run dev:billing            # http://localhost:8787  打开官网与沙盒
 ```
 
-billing 在无 key 时：Stripe 走 demo 结账、Supabase 用内存、Resend 打印到控制台。
+billing 本地开发时可通过 `ALLOW_DEMO_CHECKOUT=true` 演示购买；生产环境须设 `NODE_ENV=production`，不启用 demo。Supabase 缺少 key 时用内存，Resend 缺少 key 时打印到控制台。
 
 ## 1. 环境变量
 
@@ -15,27 +15,34 @@ billing 在无 key 时：Stripe 走 demo 结账、Supabase 用内存、Resend �
 
 | 变量 | 在哪拿 | 没有会怎样 |
 |---|---|---|
-| `STRIPE_SECRET_KEY` | Stripe Dashboard → Developers → API keys | 结账走 demo 模式，不发真卡 |
-| `STRIPE_WEBHOOK_SECRET` | Stripe → Webhooks → 你的 endpoint | webhook 不验签（仅限本地） |
-| `STRIPE_PRICE_PRO` / `_TEAM` | Stripe → Products → 价格 ID | 用内置 price_data 现建价格 |
+| `STRIPE_SECRET_KEY` | Stripe Dashboard → Developers → API keys | 没有 Stripe 时生产结账会关闭；本地可显式开启 demo |
+| `ALLOW_DEMO_CHECKOUT` | 仅本地开发使用 | 生产环境不启用 demo 结账 |
+| `STRIPE_WEBHOOK_SECRET` | Stripe → Webhooks → 你的 endpoint | Stripe 结账关闭，webhook 拒绝接收事件 |
+| `FRONTEND_URL` | GitHub Pages 官网地址 | Stripe 返回地址默认指向 billing 服务 |
+| `TRUSTED_COUNTRY_HEADER` | 可信 CDN/边缘代理提供的国家码头 | 后端通过公网 IP 查询国家，未知时使用默认国家 |
+| `TRUSTED_CLIENT_IP_HEADER` | 可信反向代理覆盖写入的客户端 IP 头 | 使用直连来源 IP 查询国家 |
+| `DEFAULT_BILLING_COUNTRY` | 两位国家码，例如 `US` | `US` |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project settings → API | license 存内存，重启丢失 |
 | `RESEND_API_KEY` | resend.com → API Keys | 邮件打印到 stdout |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | @BotFather 建 bot；chat id 用 getUpdates 拿 | 高危调用直接阻断，不询问 |
 | `PUBLIC_BASE_URL` | 你的域名 | success_url 指向 localhost |
 
-Supabase 先跑 `billing/supabase/schema.sql`。
+首次部署或升级地区定价前，在 Supabase SQL Editor 运行 `billing/supabase/schema.sql`。
+
+地区定价只按服务端获取的国家码选币种：`CN` 为 CNY（¥15/月、¥69 终身），其他地区为 USD（$9/月、$39 终身）。网页端提交套餐代码，不提交国家或币种。设置 `TRUSTED_COUNTRY_HEADER` 或 `TRUSTED_CLIENT_IP_HEADER` 前，必须确保 billing 源站只能经由对应的 CDN/代理访问，并由代理覆盖这些头；否则客户端可能伪造地区头。没有可信国家头时，服务端把客户端公网 IP 发送给 `api.country.is` 查询国家，查询失败使用 `DEFAULT_BILLING_COUNTRY`。
 
 ## 2. 部署 billing（Render / Railway / Fly）
 
 **Render**：
 1. New → Web Service → 连 GitHub 仓库
 2. Build: `npm install`；Start: `node billing/billing_server.js`
-3. 环境变量全填上；Health check path: `/api/health`
-4. 绑定域名后把 `PUBLIC_BASE_URL` 改成正式域名，重启
+3. 配置需要的环境变量；Health check path: `/api/health`
+4. 设置 `FRONTEND_URL` 为 GitHub Pages 官网地址；并在 `web/index.html` 的 `aegis-api-base` meta 中写入 billing 服务 URL，例如 `https://你的服务.onrender.com`
+5. 绑定域名后把 `PUBLIC_BASE_URL` 改成正式域名，重启
 
 **Stripe webhook**：
 - Endpoint: `https://你的域名/webhook/stripe`
-- 事件：`checkout.session.completed`、`invoice.paid`
+- 事件：`checkout.session.completed`、`checkout.session.async_payment_succeeded`、`invoice.paid`、`customer.subscription.deleted`
 - 把签名密钥填进 `STRIPE_WEBHOOK_SECRET`
 
 **验证**：
@@ -46,17 +53,11 @@ curl https://你的域名/api/health
 
 ## 3. 官网（GitHub Pages）
 
-`auto_deploy.js` 会把 `web/` 子树推到 `gh-pages` 并开启 Pages：
+发布官网时，将 `web/` 的内容提交到 `gh-pages` 分支根目录。仓库的 Settings → Pages 应设置为从 `gh-pages` 的 `/ (root)` 发布。
 
-```bash
-node auto_deploy.js --dry-run   # 先看计划
-node auto_deploy.js             # 真推
-```
+官网是静态页。网页默认不启用结账；在 `web/index.html` 的 `aegis-api-base` meta 中配置可访问的 billing URL 后，页面会请求 `/api/region` 并启用结账按钮。billing 服务按配置的 `FRONTEND_URL` 允许官网跨域访问。
 
-官网是静态页，`/api/*` 请求需要反代到 billing。两种做法：
-
-- **推荐**：Vercel 建一个 project，`rewrites` 把 `/api/*` 转到 Render 域名
-- 或者把 `web/` 一并交给 Render 托管（billing 已经带静态文件服务）
+- 也可以把 `web/` 一并交给 Render 托管（billing 已经带静态文件服务），这时保留空的 API base 即可。
 
 ## 4. 发布 npm
 
