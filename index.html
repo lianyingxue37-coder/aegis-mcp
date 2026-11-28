@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="referrer" content="no-referrer" />
-<meta name="aegis-api-base" content="" />
+<meta name="aegis-api-base" content="https://aegis-mcp-u7o1.onrender.com" />
 <title>Aegis-MCP — AI Agent 的零信任网关</title>
 <meta name="description" content="透明拦截 MCP 高危调用，移动端人工审批，预算熔断。让 Agent 有手，但不会拆家。" />
 <script src="https://cdn.tailwindcss.com"></script>
@@ -169,7 +169,7 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
   <section id="pricing" class="border-t border-line py-16">
     <h2 class="text-2xl font-semibold">定价</h2>
     <p class="mt-2 text-sm text-slate-400">免费版已经能挡住最危险的动作；付费解锁人工审批与预算熔断。</p>
-    <p id="checkout-status" class="mt-2 text-xs text-yellow-300">网页价格按地区估算；结账服务尚未连接。</p>
+    <p id="checkout-status" role="status" class="mt-2 text-xs text-yellow-300">正在连接结账服务…</p>
     <button id="resume-manual-order" type="button" hidden class="mt-3 text-sm text-accent underline">查看扫码订单</button>
     <div class="mt-8 grid gap-5 md:grid-cols-3">
       <div class="rounded-2xl border border-line bg-panel p-6">
@@ -248,7 +248,10 @@ tailwind.config = { darkMode: 'class', theme: { extend: { colors: { ink: '#05070
 <script>
 // Where the billing API lives. On the Render host this stays same-origin;
 // on GitHub Pages point it at the Render domain.
-const API_BASE_URL = String(window.AEGIS_API_BASE_URL || document.querySelector('meta[name="aegis-api-base"]')?.content || '').replace(/\/$/, '');
+const pagesBackend = location.hostname.endsWith('.github.io')
+  ? document.querySelector('meta[name="aegis-api-base"]')?.content
+  : '';
+const API_BASE_URL = String(window.AEGIS_API_BASE_URL || pagesBackend || '').replace(/\/$/, '');
 const api = (p) => API_BASE_URL + p;
 const manualWidget = createManualQrWidget(api, (key) => {
   document.getElementById('gen-key').value = key;
@@ -261,6 +264,8 @@ const isDemoReturn = params.get('demo') === '1';
 // Language affects copy only. Region is detected separately and is never sent
 // as an authority for billing; the server derives country and currency itself.
 const TRANSLATIONS = {
+  '正在连接结账服务…': 'Connecting to checkout…',
+  '结账服务已连接，暂未开放付款。': 'Checkout service is connected. Payments are currently unavailable.',
   '✓ 本地文件快照与恢复': '✓ Local file snapshots and restore',
   '下载 Aegis-MCP 源码': 'Download Aegis-MCP source',
   '，然后填写本地 CLI 路径和要保护的命令。': ', then enter the local CLI path and the command to protect.',
@@ -392,17 +397,37 @@ function fallbackCountry() {
   return timezone === 'Asia/Shanghai' || timezone === 'Asia/Urumqi' ? 'CN' : 'US';
 }
 
+async function previewCountry() {
+  try {
+    const response = await fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: AbortSignal.timeout(1800) });
+    if (response.ok) {
+      const trace = await response.text();
+      const country = trace.match(/^loc=([A-Z]{2})$/m)?.[1];
+      if (country) return country;
+    }
+  } catch { /* Use the time zone for an estimated display price. */ }
+  return fallbackCountry();
+}
+
 async function detectRegion() {
   const checkoutStatus = document.getElementById('checkout-status');
   document.querySelectorAll('.buy').forEach((button) => { button.disabled = true; button.classList.add('cursor-not-allowed', 'opacity-50'); });
+  if (API_BASE_URL) {
+    previewCountry().then((country) => {
+      if (displayRegionSource === 'preview') setRegion(country, 'preview');
+    });
+  }
   try {
-    const response = await fetch(api('/api/region'), { signal: AbortSignal.timeout(2500) });
+    // A free Render instance can take close to a minute to wake up.
+    const response = await fetch(api('/api/region'), { signal: AbortSignal.timeout(API_BASE_URL ? 65000 : 2500) });
     if (!response.ok) throw new Error(`region lookup failed: ${response.status}`);
     const region = await response.json();
     if (!Number.isInteger(region.prices?.PRO_MONTHLY) || !Number.isInteger(region.prices?.PRO_LIFETIME)) {
       throw new Error('Invalid billing price catalog');
     }
-    setRegion(region.country, 'server', region.prices);
+    if (region.checkoutAvailable || region.manualQr || !API_BASE_URL) {
+      setRegion(region.country, 'server', region.prices);
+    }
     manualWidget.configure(region.manualQr, region.prices);
     if (region.checkoutAvailable) {
       billingReady = true;
@@ -416,7 +441,7 @@ async function detectRegion() {
       checkoutStatus.classList.remove('text-yellow-300');
       checkoutStatus.classList.add('text-slate-500');
     } else {
-      checkoutStatus.textContent = '支付后端尚未连接，请联系网站管理员';
+      checkoutStatus.textContent = '结账服务已连接，暂未开放付款。';
     }
   } catch (error) {
     if (API_BASE_URL) {
@@ -424,16 +449,8 @@ async function detectRegion() {
       checkoutStatus.textContent = '无法连接结算服务';
       console.error(error);
     } else {
-      let country = fallbackCountry();
-      try {
-        const response = await fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: AbortSignal.timeout(1800) });
-        if (response.ok) {
-          const trace = await response.text();
-          const location = trace.match(/^loc=([A-Z]{2})$/m)?.[1];
-          if (location) country = location;
-        }
-      } catch { /* use timezone only for the display preview */ }
-      setRegion(country, 'preview');
+      setRegion(await previewCountry(), 'preview');
+      checkoutStatus.textContent = '网页价格按地区估算；结账服务尚未连接。';
     }
   }
   applyLanguage();
