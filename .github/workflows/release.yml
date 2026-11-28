@@ -39,7 +39,9 @@ jobs:
       - name: Run tests
         run: node test/run-tests.js
 
+      # --provenance links the npm tarball to this commit and workflow run
+      # (needs id-token: write above and the repository field in package.json).
       - name: Publish to npm
-        run: npm publish --access public
+        run: npm publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

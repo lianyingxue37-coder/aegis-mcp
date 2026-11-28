@@ -10,6 +10,9 @@ const DIR = process.env.AEGIS_HOME || path.join(os.homedir(), '.aegis');
 const CACHE = path.join(DIR, 'license.json');
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const OFFLINE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+// Hosted billing backend. Keys are sent here for verification, so this must be
+// a host the project controls; update it when moving to a custom domain.
+const DEFAULT_API_BASE = 'https://aegis-mcp-u7o1.onrender.com';
 
 const TIERS = {
   community: { tier: 'community', nodes: 1, dailyCalls: 1000, approval: false, budget: false, snapshot: false },
@@ -60,7 +63,7 @@ function requestJson(url) {
  */
 async function resolveLicense({ key, apiBase }) {
   const licenseKey = String(key || process.env.AEGIS_KEY || '').trim();
-  const base = String(apiBase || process.env.AEGIS_API_BASE || 'https://api.aegis-mcp.dev').replace(/\/$/, '');
+  const base = String(apiBase || process.env.AEGIS_API_BASE || DEFAULT_API_BASE).replace(/\/$/, '');
   if (!licenseKey) return { ...TIERS.community, source: 'no-key', key: '' };
 
   const cached = readCache();

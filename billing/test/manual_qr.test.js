@@ -134,3 +134,53 @@ test('Stripe signatures and legacy license lookup still work', async () => {
   assert.equal(license.data.ok, true);
   assert.match(license.data.key, /^AEGIS-PRO-/);
 });
+
+test('deep health checks the license store and fails closed in production', async () => {
+  const shallow = await request('/api/health');
+  assert.equal(shallow.status, 200);
+  assert.equal(shallow.data.clientIpDetected, false);
+  assert.equal('database' in shallow.data, false);
+  const memory = await request('/api/health?deep=1');
+  assert.equal(memory.status, 200);
+  assert.equal(memory.data.database, 'memory');
+  process.env.NODE_ENV = 'production';
+  try {
+    assert.equal((await request('/api/health?deep=1')).status, 503);
+  } finally {
+    process.env.NODE_ENV = 'test';
+  }
+  Object.assign(process.env, { SUPABASE_URL: 'http://127.0.0.1:9', SUPABASE_SERVICE_ROLE_KEY: 'local-test-only' });
+  try {
+    const down = await request('/api/health?deep=1');
+    assert.equal(down.status, 503);
+    assert.equal(down.data.database, 'error');
+    assert.deepEqual(down.data.tables, { aegis_licenses: false, aegis_manual_orders: false });
+  } finally {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  }
+});
+
+test('order rate limit follows the trusted visitor IP, not the shared proxy socket', async () => {
+  Object.assign(process.env, { TRUSTED_CLIENT_IP_HEADER: 'cf-connecting-ip', TRUSTED_COUNTRY_HEADER: 'cf-ipcountry' });
+  const headers = (ip) => ({ 'content-type': 'application/json', 'cf-connecting-ip': ip, 'cf-ipcountry': 'CN' });
+  const order = async (ip) => {
+    const response = await fetch(base + ordersPath, {
+      method: 'POST',
+      headers: headers(ip),
+      body: JSON.stringify({ plan: 'PRO_MONTHLY', email: 'buyer@example.invalid', payerNote: '1234' }),
+    });
+    await response.json();
+    return response.status;
+  };
+  try {
+    const health = await (await fetch(base + '/api/health', { headers: headers('203.0.113.10') })).json();
+    assert.equal(health.clientIpDetected, true);
+    for (let i = 0; i < 30; i += 1) assert.equal(await order('203.0.113.10'), 201);
+    assert.equal(await order('203.0.113.10'), 429);
+    assert.equal(await order('198.51.100.20'), 201);
+  } finally {
+    delete process.env.TRUSTED_CLIENT_IP_HEADER;
+    delete process.env.TRUSTED_COUNTRY_HEADER;
+  }
+});

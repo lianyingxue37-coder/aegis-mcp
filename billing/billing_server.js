@@ -114,6 +114,34 @@ async function dbFindBySession(sessionId) {
   return rows[0] || null;
 }
 
+// Deep health: confirms both tables answer through PostgREST. Cached so a
+// public endpoint cannot be used to hammer the database.
+const DB_HEALTH_TABLES = ['aegis_licenses?select=key&limit=1', 'aegis_manual_orders?select=id&limit=1'];
+let dbHealthCache = { at: 0, value: null };
+
+async function databaseHealth() {
+  if (!supabaseConfigured()) return { database: 'memory' };
+  if (dbHealthCache.value && Date.now() - dbHealthCache.at < 30_000) return dbHealthCache.value;
+  const results = await Promise.all(DB_HEALTH_TABLES.map(async (query) => {
+    try {
+      const res = await fetch(`${process.env.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/${query}`, {
+        headers: {
+          apikey: process.env.SUPABASE_SERVICE_ROLE_KEY,
+          authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+        },
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }));
+  const tables = { aegis_licenses: results[0], aegis_manual_orders: results[1] };
+  const value = { database: results.every(Boolean) ? 'ok' : 'error', tables };
+  dbHealthCache = { at: Date.now(), value };
+  return value;
+}
+
 async function dbRenewSubscription(subscriptionId, expiry) {
   if (!supabaseConfigured()) {
     let changed = 0;
@@ -450,6 +478,7 @@ function serveStatic(res, urlPath) {
 const handleManualQr = createManualQr({
   json, readBody, resolveBillingCountry, plans: PLANS, issueKey,
   createDemoLicense: createLicense, sendLicenseMail, publicBaseUrl: PUBLIC_BASE_URL,
+  clientIp: getRequestIp,
 });
 
 // ------------------------------------------------------------------ routes
@@ -476,7 +505,8 @@ async function handle(req, res, url) {
   }
 
   if (url.pathname === '/api/health') {
-    return json(res, 200, {
+    res.setHeader('cache-control', 'no-store');
+    const payload = {
       ok: true,
       version: require('./package.json').version,
       integrations: {
@@ -485,8 +515,20 @@ async function handle(req, res, url) {
         resend: Boolean(process.env.RESEND_API_KEY),
         telegram: Boolean(process.env.TELEGRAM_BOT_TOKEN),
       },
+      // True when TRUSTED_CLIENT_IP_HEADER yields a public visitor IP, i.e.
+      // regional pricing sees the buyer rather than the platform proxy.
+      clientIpDetected: Boolean(getRequestIp(req)),
       plans: Object.keys(PLANS),
-    });
+    };
+    // ?deep=1 is for uptime monitors; Render's own health check stays shallow
+    // so a database blip does not restart the instance.
+    if (url.searchParams.get('deep') === '1') {
+      Object.assign(payload, await databaseHealth());
+      const healthy = payload.database === 'ok' || (payload.database === 'memory' && process.env.NODE_ENV !== 'production');
+      payload.ok = healthy;
+      return json(res, healthy ? 200 : 503, payload);
+    }
+    return json(res, 200, payload);
   }
 
   if (url.pathname === '/api/region' && req.method === 'GET') {

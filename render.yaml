@@ -1,3 +1,10 @@
+# Render Blueprint for the billing backend.
+#
+# The live service (aegis-mcp-u7o1.onrender.com) was created by hand, so
+# Render does not sync this file to it: copy the values below into
+# Dashboard → aegis-mcp → Environment. For a brand-new Blueprint, add
+# `region: singapore` (closest Render region to mainland China; a service's
+# region cannot be changed after creation).
 services:
   - type: web
     name: aegis-mcp-billing
@@ -6,11 +13,44 @@ services:
     branch: main
     buildCommand: npm install --omit=dev
     startCommand: node billing_server.js
+    # Shallow on purpose: a Supabase blip must not restart the instance.
+    # Uptime monitors use /api/health?deep=1 instead.
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
       - key: FRONTEND_URL
         value: https://lianyingxue37-coder.github.io/aegis-mcp
+      # Render sits behind Cloudflare. Cloudflare rejects requests that carry
+      # their own CF-Connecting-IP (HTTP 403), so this header is the visitor
+      # IP and cannot be forged. True-Client-IP, CF-IPCountry and
+      # X-Forwarded-For all pass client values through: do not trust them.
+      - key: TRUSTED_CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      - key: DEFAULT_BILLING_COUNTRY
+        value: US
       - key: MANUAL_QR_ENABLED
         value: "false"
+      - key: MANUAL_QR_ADMIN_TOKEN
+        generateValue: true
+      # Secrets: set in the dashboard, never in this file.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: MANUAL_QR_MONTHLY_URL
+        sync: false
+      - key: MANUAL_QR_LIFETIME_URL
+        sync: false

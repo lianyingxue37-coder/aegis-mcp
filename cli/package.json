@@ -3,6 +3,15 @@
   "version": "0.1.0",
   "description": "Aegis-MCP transparent proxy: risk rules, human approval, budget circuit breaker for MCP servers",
   "license": "MIT",
+  "homepage": "https://lianyingxue37-coder.github.io/aegis-mcp",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lianyingxue37-coder/aegis-mcp.git",
+    "directory": "cli"
+  },
+  "bugs": {
+    "url": "https://github.com/lianyingxue37-coder/aegis-mcp/issues"
+  },
   "type": "commonjs",
   "bin": {
     "aegis": "cli.js",

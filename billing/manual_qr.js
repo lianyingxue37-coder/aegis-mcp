@@ -74,7 +74,7 @@ async function supabase(path, method = 'GET', body) {
   return text ? JSON.parse(text) : null;
 }
 
-function createManualQr({ json, readBody, resolveBillingCountry, plans, issueKey, createDemoLicense, sendLicenseMail, publicBaseUrl }) {
+function createManualQr({ json, readBody, resolveBillingCountry, plans, issueKey, createDemoLicense, sendLicenseMail, publicBaseUrl, clientIp = () => null }) {
   // The demo data store is process-local and is never used for a real order.
   const demoOrders = new Map();
   const demoReferences = new Set();
@@ -86,7 +86,9 @@ function createManualQr({ json, readBody, resolveBillingCountry, plans, issueKey
     for (const [ip, rate] of checkoutRate) {
       if (now >= rate.resetAt) checkoutRate.delete(ip);
     }
-    const ip = req.socket.remoteAddress || 'unknown';
+    // Behind Render/Cloudflare the socket address is a shared proxy, so key on
+    // the trusted visitor IP when one is configured.
+    const ip = clientIp(req) || req.socket.remoteAddress || 'unknown';
     const rate = checkoutRate.get(ip) || { resetAt: now + 60_000, count: 0 };
     if (rate.count >= 30) return false;
     rate.count += 1;
