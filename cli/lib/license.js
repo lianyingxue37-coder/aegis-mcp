@@ -28,9 +28,25 @@ function readCache() {
   }
 }
 
+const crypto = require('crypto');
+
 function writeCache(value) {
   fs.mkdirSync(DIR, { recursive: true });
-  fs.writeFileSync(CACHE, JSON.stringify(value, null, 2));
+  const tmp = `${CACHE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
+  for (let i = 0; i < 4; i++) {
+    try {
+      fs.renameSync(tmp, CACHE);
+      return;
+    } catch (err) {
+      if (i === 3 || (err.code !== 'EPERM' && err.code !== 'EBUSY' && err.code !== 'EACCES')) {
+        try { fs.unlinkSync(tmp); } catch {}
+        throw err;
+      }
+      const waitUntil = Date.now() + 25 * (i + 1);
+      while (Date.now() < waitUntil) { /* brief spin retry for Windows file lock */ }
+    }
+  }
 }
 
 function requestJson(url) {

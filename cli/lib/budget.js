@@ -23,11 +23,32 @@ function load() {
   }
 }
 
+const crypto = require('crypto');
+
+function atomicWriteJsonSync(targetFile, data) {
+  fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+  const payload = JSON.stringify(data, null, 2);
+  const tmp = `${targetFile}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, payload, { mode: 0o600 });
+  let lastErr = null;
+  for (let i = 0; i < 4; i++) {
+    try {
+      fs.renameSync(tmp, targetFile);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (err.code !== 'EPERM' && err.code !== 'EBUSY' && err.code !== 'EACCES') break;
+      const waitUntil = Date.now() + 25 * (i + 1);
+      while (Date.now() < waitUntil) { /* brief spin retry for Windows file lock */ }
+    }
+  }
+  try { fs.unlinkSync(tmp); } catch {}
+  if (lastErr) throw lastErr;
+}
+
 function save(state) {
   ensureDir();
-  const tmp = `${STATE}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
-  fs.renameSync(tmp, STATE);
+  atomicWriteJsonSync(STATE, state);
 }
 
 class Budget {
